@@ -2,10 +2,10 @@
 
 仓库：https://github.com/Zhiyu722/termux-a11 （fork 自 termux/termux-app）
 本地工作副本：`/root/termux-app`
-当前 `master`：`e5da3682`
-版本：`versionCode 1024` / `versionName 0.119.0-beta.3-a11.1`
-Release：https://github.com/Zhiyu722/termux-a11/releases/tag/v0.119.0-beta.3-a11.1
-状态：**已验证用户在真机上装好，`/sdcard` 访问正常**
+当前 `master`：`8373d45c`
+版本：`versionCode 1025` / `versionName 0.119.0-beta.3-a11.2`
+Release：https://github.com/Zhiyu722/termux-a11/releases/tag/v0.119.0-beta.3-a11.2%2B8373d45 （构建中）
+状态：**`v0.119.0-beta.3-a11.1` 已装到用户真机、`/sdcard` 访问正常；`a11.2` 后台保活修复已推送，CI 构建中，待返测**
 
 ---
 
@@ -109,3 +109,31 @@ unzip -o -q app.apk -d x && for d in x/classes*.dex; do
 - release 里还留着历史 tag `v0.119.0-beta.3-a11`（对应 `+d11358f` 那个有 bug 的包），没删；需要可清理。
 - master 里 `gradle.properties` 的 `minSdkVersion=21` 现在 app 模块不再直接用（app 用 `buildMinSdk`），其余模块仍引用，别乱删。
 - 若要彻底对齐上游最新版，只需把 master 的 upstream 同步一遍，上述 4 项定制都在少数几个文件里，冲突面很小。
+
+---
+
+## 七、`v0.119.0-beta.3-a11.2`：后台保活修复（2026-11-03）
+
+反馈：「Termux 挂在后台的时候，过一会，它会自动退出你正在跑的项目」。别的设备反馈，不是本机
+（本机此前靠 `/root/termux-keepalive.sh` 缓解）。改动：
+
+1. `TermuxService.onDestroy()`：删掉 `if (!mWantsToStop) killAllTermuxExecutionCommands()`。
+   被系统停掉服务时不再 SIGKILL 所有会话 —— 这就是「项目自动退出」的直接代码路径；
+   用户主动点通知栏 Exit 仍走 `actionStopService()` 正常清理（`mWantsToStop=true`），不会泄漏孤儿进程。
+2. `TermuxService.onStartCommand()`：`START_NOT_STICKY` → `START_STICKY`，
+   服务被系统杀掉后会被自动重建并重新进入前台（通知恢复），而不是静默死亡。
+3. `TermuxActivity.onCreate()`：首次进 app 自动弹窗「Keep Termux alive in the background?」，
+   **Allow** 按钮 → `ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`（系统忽略电池优化授权页），
+   **Not now** 关闭。只弹一次：新偏好 `ignore_battery_optimizations_requested`
+   （`TermuxPreferenceConstants.TERMUX_APP` + `TermuxAppSharedPreferences` 读写），
+   已白名单时不弹。
+4. 版本 `versionCode 1025` / `versionName 0.119.0-beta.3-a11.2`。
+
+**返测路径**：等 CI（run 10）出包 → 装 `apt-android-7` 的 universal/对应架构包（覆盖安装，
+versionCode 1025 > 1022）→ 首次启动应弹窗 → Allow → 后台跑一个长命令（如 `sleep 600; echo done`）
+或 proot 容器 → 切后台、锁屏，过一阵回来确认进程还活着；弹窗选了 Not now 的机子，
+在系统设置 → 电池/后台高耗电里手动放行 Termux 再测。
+
+**仍要提示用户的点**：Android 12+ 的 phantom process killer 在 app 权限之外，若后台跑大量子进程
+（proot 等）仍被杀，需 adb/root 侧执行
+`settings put global settings_enable_monitor_phantom_procs false`（本机 keepalive 脚本就在做这个）。
