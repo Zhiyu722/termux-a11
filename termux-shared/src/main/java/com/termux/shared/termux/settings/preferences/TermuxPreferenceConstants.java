@@ -124,6 +124,13 @@ public final class TermuxPreferenceConstants {
         public static final String KEY_KEEP_SCREEN_ON = "screen_always_on";
         public static final boolean DEFAULT_VALUE_KEEP_SCREEN_ON = false;
 
+        /**
+         * Defines the key for whether the app already asked the user to whitelist Termux from
+         * battery optimizations on first launch, so the prompt is only shown once per install.
+         */
+        public static final String KEY_IGNORE_BATTERY_OPTIMIZATIONS_REQUESTED = "ignore_battery_optimizations_requested";
+        public static final boolean DEFAULT_VALUE_IGNORE_BATTERY_OPTIMIZATIONS_REQUESTED = false;
+
 
         /**
          * Defines the key for font size of termux terminal view.

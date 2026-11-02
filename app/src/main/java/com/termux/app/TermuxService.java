@@ -160,9 +160,10 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             }
         }
 
-        // If this service really do get killed, there is no point restarting it automatically - let the user do on next
-        // start of {@link Term):
-        return Service.START_NOT_STICKY;
+        // Return START_STICKY so that if the system kills the service while the app is in the
+        // background (common on aggressive OEM ROMs), Android automatically recreates it and we
+        // re-enter foreground mode with a notification instead of the app going silently dead.
+        return Service.START_STICKY;
     }
 
     @Override
@@ -172,8 +173,13 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         TermuxShellUtils.clearTermuxTMPDIR(true);
 
         actionReleaseWakeLock(false);
-        if (!mWantsToStop)
-            killAllTermuxExecutionCommands();
+        // Do NOT kill running sessions when the service is destroyed by the system (e.g. an
+        // aggressive OEM task killer or `stopService`), otherwise "projects" running in the
+        // background get killed as soon as the app is backgrounded, which is the bug reported
+        // for this fork. The processes keep running as long as the app process is alive and
+        // are restored on the next session open. If the user explicitly exits via the
+        // "Exit" notification action, `actionStopService()` -> `killAllTermuxExecutionCommands()`
+        // has already handled the cleanup and set `mWantsToStop`, so no sessions are leaked.
 
         TermuxShellManager.onAppExit(this);
 

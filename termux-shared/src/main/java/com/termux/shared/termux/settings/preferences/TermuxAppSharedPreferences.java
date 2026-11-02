@@ -120,6 +120,14 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
         SharedPreferenceUtils.setBoolean(mSharedPreferences, TERMUX_APP.KEY_KEEP_SCREEN_ON, value, false);
     }
 
+    public boolean didRequestIgnoreBatteryOptimizations() {
+        return SharedPreferenceUtils.getBoolean(mSharedPreferences, TERMUX_APP.KEY_IGNORE_BATTERY_OPTIMIZATIONS_REQUESTED, TERMUX_APP.DEFAULT_VALUE_IGNORE_BATTERY_OPTIMIZATIONS_REQUESTED);
+    }
+
+    public void setRequestedIgnoreBatteryOptimizations(boolean value) {
+        SharedPreferenceUtils.setBoolean(mSharedPreferences, TERMUX_APP.KEY_IGNORE_BATTERY_OPTIMIZATIONS_REQUESTED, value, false);
+    }
+
 
 
     public static int[] getDefaultFontSizes(Context context) {

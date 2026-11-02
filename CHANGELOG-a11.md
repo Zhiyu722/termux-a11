@@ -2,8 +2,8 @@
 
 本仓库基于官方 [termux/termux-app](https://github.com/termux/termux-app) 的 `master` 分支（含 `v0.119.0-beta.3` 之后的全部上游修复），在其之上叠加下列定制改动。
 
-- 版本：`versionCode 1024` / `versionName 0.119.0-beta.3-a11.1`
-- 说明：`versionCode` 为 `1024`，高于官方 `v0.119.0-beta.3` 的 `1022`，因此可以直接覆盖安装到官方 beta 版之上（签名均为上游 `testkey` debug 签名）。
+- 版本：`versionCode 1025` / `versionName 0.119.0-beta.3-a11.2`
+- 说明：`versionCode` 为 `1025`，高于官方 `v0.119.0-beta.3` 的 `1022`，因此可以直接覆盖安装到官方 beta 版之上（签名均为上游 `testkey` debug 签名）。
 
 ## 相对官方 v0.119.0-beta.3 / v0.118.0 的改动
 
@@ -54,7 +54,7 @@
 
 ### 5. 版本号
 
-`app/build.gradle`：`versionCode 1024` / `versionName "0.119.0-beta.3-a11.1"`。
+`app/build.gradle`：`versionCode 1025` / `versionName "0.119.0-beta.3-a11.2"`。
 
 ### 6. bootstrap 变体版本区间校验（移植自 beta 分支 `46cd5143`）
 
@@ -70,6 +70,31 @@
 - 效果：把 `apt-android-7` 的包装到 Android 5/6 上会在安装阶段就被系统拒绝；
   万一绕过（如侧载老包），运行时也会给出人话提示。
 
+### 7. 后台保活修复（`v0.119.0-beta.3-a11.2`，2026-11-03）
+
+问题：Termux 挂到后台一段时间后，正在跑的项目（会话/子进程）被自动退出。
+
+- `app/src/main/java/com/termux/app/TermuxService.java`
+  - `onDestroy()`：**移除**了 `if (!mWantsToStop) killAllTermuxExecutionCommands()`。
+    之前只要服务被系统意外停掉（国产 ROM 后台清理、`stopService` 等），就会把你正在跑的
+    所有会话直接 SIGKILL，这就是「项目自动退出」的直接原因。现在系统停服务不再杀会话，
+    进程随 app 进程一起存活；用户主动点通知栏 `Exit` 仍会走 `actionStopService()` 正常清理，
+    不会泄漏。
+  - `onStartCommand()`：`START_NOT_STICKY` → `START_STICKY`。服务被杀后系统会自动重建，
+    重新进入前台服务状态并显示通知，而不是彻底静默死亡。
+- `app/src/main/java/com/termux/app/TermuxActivity.java` + 偏好 + 文案
+  - **首次进入 app 自动弹窗**「允许 Termux 在后台运行？」，
+    点 **Allow** 按钮直接拉起系统「忽略电池优化」授权页（`ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`），
+    点 *Not now* 关闭。只弹一次（`ignore_battery_optimizations_requested` 偏好），不会反复骚扰；
+    若用户已在系统里把 Termux 加入后台白名单，则不再弹窗。
+  - 新增字符串：`battery_optimization_dialog_title/message/positive/negative`。
+  - 新增偏好键：`TermuxPreferenceConstants.TERMUX_APP.KEY_IGNORE_BATTERY_OPTIMIZATIONS_REQUESTED`，
+    读写方法在 `TermuxAppSharedPreferences`。
+
+> 说明：Android 12+ 的 *phantom process killer* 不在 app 权限范围内，若在后台跑大量子进程
+> （如 proot 容器）仍被杀，需要 adb/shell 侧关闭：
+> `settings put global settings_enable_monitor_phantom_procs false`。
+
 ## 已包含的上游新版能力（`v0.119.0-beta.3` 及之后）
 
 - 存储权限迁移到 `MANAGE_EXTERNAL_STORAGE`（见上）。
@@ -82,7 +107,7 @@
 
 推送到 `master` 自动触发 `.github/workflows/debug_build.yml`，产物：
 
-- `termux-app_v0.119.0-beta.3-a11+<sha>-apt-android-7-github-debug_{arm64-v8a,armeabi-v7a,x86,x86_64,universal}.apk`
-- `termux-app_v0.119.0-beta.3-a11+<sha>-apt-android-5-github-debug_*.apk`（Android 5/6 专用）
+- `termux-app_v0.119.0-beta.3-a11.2+<sha>-apt-android-7-github-debug_{arm64-v8a,armeabi-v7a,x86,x86_64,universal}.apk`
+- `termux-app_v0.119.0-beta.3-a11.2+<sha>-apt-android-5-github-debug_*.apk`（Android 5/6 专用）
 
 Android 7+ 设备请装 `apt-android-7` 的 `universal`（不确定架构时）或对应架构包；Android 5/6 装 `apt-android-5`。

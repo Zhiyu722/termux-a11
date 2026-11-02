@@ -204,6 +204,12 @@
             <!-- View Category -->
             <string name="termux_terminal_view_view_header">View</string>
 
+                <!-- Battery Optimizations Dialog -->
+                <string name="battery_optimization_dialog_title">Keep Termux alive in the background?</string>
+                <string name="battery_optimization_dialog_message">Termux runs your projects while in the background, but some devices may kill it to save battery.\n\nAllow Termux to ignore battery optimizations so your running projects are not stopped?</string>
+                <string name="battery_optimization_dialog_positive">Allow</string>
+                <string name="battery_optimization_dialog_negative">Not now</string>
+
                 <!-- Keep Screen On -->
                 <string name="termux_terminal_view_keep_screen_on_title">Keep Screen On</string>
                 <string name="termux_terminal_view_keep_screen_on_off">Screen will be allowed to turn off while the terminal is open. (Default)</string>

@@ -291,6 +291,23 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (savedInstanceState == null && !hasStorageAccessPermission()) {
             requestStoragePermission(false);
         }
+
+        // On first launch, ask the user to whitelist Termux from battery optimizations so that
+        // the system does not kill Termux and the projects running inside it when the app is in
+        // the background (common on aggressive OEM ROMs like OriginOS/ColorOS/MIUI). Show a
+        // dialog with a button instead of nagging: it is only triggered once per install.
+        if (savedInstanceState == null && !mIsActivityRecreated
+                && !PermissionUtils.checkIfBatteryOptimizationsDisabled(this)
+                && !mPreferences.didRequestIgnoreBatteryOptimizations()) {
+            mPreferences.setRequestedIgnoreBatteryOptimizations(true);
+            new AlertDialog.Builder(this)
+                .setTitle(R.string.battery_optimization_dialog_title)
+                .setMessage(R.string.battery_optimization_dialog_message)
+                .setNegativeButton(R.string.battery_optimization_dialog_negative, null)
+                .setPositiveButton(R.string.battery_optimization_dialog_positive,
+                    (dialog, which) -> PermissionUtils.requestDisableBatteryOptimizations(this))
+                .show();
+        }
     }
 
     /**
