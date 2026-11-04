@@ -307,8 +307,20 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
 
     /** Process action to acquire Power and Wi-Fi WakeLocks. */
-    @SuppressLint({"WakelockTimeout", "BatteryLife"})
     private void actionAcquireWakeLock() {
+        acquireWakeLocks(true);
+        updateNotification();
+    }
+
+    /**
+     * Acquire Power and Wi-Fi WakeLocks.
+     *
+     * @param requestBatteryOptimizationWhitelist should only be {@code true} for an explicit user
+     *                                           action. The automatic keep-alive must not pop the
+     *                                           system dialog from the background.
+     */
+    @SuppressLint({"WakelockTimeout", "BatteryLife"})
+    private void acquireWakeLocks(boolean requestBatteryOptimizationWhitelist) {
         if (mWakeLock != null) {
             Logger.logDebug(LOG_TAG, "Ignoring acquiring WakeLocks since they are already held");
             return;
@@ -325,14 +337,33 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         mWifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, TermuxConstants.TERMUX_APP_NAME.toLowerCase());
         mWifiLock.acquire();
 
-        if (!PermissionUtils.checkIfBatteryOptimizationsDisabled(this)) {
+        if (requestBatteryOptimizationWhitelist && !PermissionUtils.checkIfBatteryOptimizationsDisabled(this)) {
             PermissionUtils.requestDisableBatteryOptimizations(this);
         }
 
-        updateNotification();
-
         Logger.logDebug(LOG_TAG, "WakeLocks acquired successfully");
 
+    }
+
+    /**
+     * Keep a partial wake lock while any session or task is running, so that the kernel does not
+     * suspend the app process (and with it every child process of the terminal sessions) when the
+     * device is idle with the screen off. This is what "Termux is stopped in the background" looks
+     * like on devices with aggressive power management, and it cannot be fixed by only handling the
+     * service lifecycle. The lock is released automatically when the last session/task exits and the
+     * user can still release it manually from the notification.
+     */
+    private synchronized void syncKeepAliveWakeLock() {
+        boolean hasRunningCommands = !mShellManager.mTermuxSessions.isEmpty() || !mShellManager.mTermuxTasks.isEmpty();
+        if (hasRunningCommands) {
+            if (mWakeLock == null) {
+                Logger.logDebug(LOG_TAG, "Acquiring WakeLocks automatically for running sessions/tasks");
+                acquireWakeLocks(false);
+            }
+        } else if (mWakeLock != null) {
+            Logger.logDebug(LOG_TAG, "Releasing WakeLocks automatically, no sessions/tasks are running");
+            actionReleaseWakeLock(false);
+        }
     }
 
     /** Process action to release Power and Wi-Fi WakeLocks. */
@@ -504,6 +535,8 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         if (executionCommand.isPluginExecutionCommand)
             mShellManager.mPendingPluginExecutionCommands.remove(executionCommand);
 
+        syncKeepAliveWakeLock();
+
         updateNotification();
 
         return newTermuxTask;
@@ -524,6 +557,8 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
                 mShellManager.mTermuxTasks.remove(termuxTask);
             }
+
+            syncKeepAliveWakeLock();
 
             updateNotification();
         });
@@ -623,6 +658,8 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         if (mTermuxTerminalSessionActivityClient != null)
             mTermuxTerminalSessionActivityClient.termuxSessionListNotifyUpdated();
 
+        syncKeepAliveWakeLock();
+
         updateNotification();
 
         // No need to recreate the activity since it likely just started and theme should already have applied
@@ -660,6 +697,8 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             if (mTermuxTerminalSessionActivityClient != null)
                 mTermuxTerminalSessionActivityClient.termuxSessionListNotifyUpdated();
         }
+
+        syncKeepAliveWakeLock();
 
         updateNotification();
     }
@@ -856,12 +895,13 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
     /** Update the shown foreground service notification after making any changes that affect it. */
     private synchronized void updateNotification() {
-        if (mWakeLock == null && mShellManager.mTermuxSessions.isEmpty() && mShellManager.mTermuxTasks.isEmpty()) {
-            // Exit if we are updating after the user disabled all locks with no sessions or tasks running.
-            requestStopService();
-        } else {
-            ((NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE)).notify(TermuxConstants.TERMUX_APP_NOTIFICATION_ID, buildNotification());
-        }
+        // Never stop the service from inside the app. Keeping the foreground notification alive keeps
+        // the app in the FOREGROUND_SERVICE process state for its whole lifetime; stopping the service
+        // (as was done here when the last session/wake lock went away) demoted the process to a cached
+        // one, after which the cached app freezer and the phantom process killer could stop the app and
+        // every process running inside it. The only supported way to stop Termux is the explicit
+        // "Exit" notification action (`ACTION_STOP_SERVICE`), which intentionally kills the sessions.
+        ((NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE)).notify(TermuxConstants.TERMUX_APP_NOTIFICATION_ID, buildNotification());
     }
 
 

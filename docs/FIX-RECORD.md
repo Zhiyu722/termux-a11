@@ -137,3 +137,29 @@ versionCode 1025 > 1022）→ 首次启动应弹窗 → Allow → 后台跑一�
 **仍要提示用户的点**：Android 12+ 的 phantom process killer 在 app 权限之外，若后台跑大量子进程
 （proot 等）仍被杀，需 adb/root 侧执行
 `settings put global settings_enable_monitor_phantom_procs false`（本机 keepalive 脚本就在做这个）。
+
+## 八、`v0.119.0-beta.3-a11.3`：移除 app 内全部 stop 路径 + 自动持锁（2026-11-04）
+
+测试机是 **Android 11**。a11.2 返测仍反馈「后台挂一会就 stop」。a11.2 只删了 `onDestroy()` 里的
+`killAllTermuxExecutionCommands()`，但服务自己还有「没会话就停服务」的路径；服务一停，进程就从
+`FOREGROUND_SERVICE` 掉回 cached，被系统的 cached-app freezer / phantom killer / 厂商省电策略
+接管，会话里的项目就跟着停。本次把 app 内所有非用户触发的 stop 去掉：
+
+1. `TermuxService.updateNotification()`：删掉「`mWakeLock == null && 无会话 && 无任务` →
+   `requestStopService()`」分支，只保留 `notify()`。现在 **只有**用户点通知栏 Exit
+   （`ACTION_STOP_SERVICE`，显式 `mWantsToStop=true` 并清理会话）才会停服务，前台服务覆盖 app
+   整个生命周期。
+2. `TermuxService` 新增 `syncKeepAliveWakeLock()`：有会话/任务时自动持
+   `PARTIAL_WAKE_LOCK` + `WIFI_MODE_FULL_HIGH_PERF`，最后一个会话/任务退出时自动释放；
+   在 `createTermuxSession` / `createTermuxTask` / `onTermuxSessionExited` / `onAppShellExited`
+   的列表变更处调用。
+3. `actionAcquireWakeLock()` 拆出 `acquireWakeLocks(boolean requestBatteryOptimizationWhitelist)`：
+   自动持锁不弹系统电池优化对话框，手动点通知栏 Wakelock 仍弹。
+4. 首个启动的保活弹窗文案补上 Android 11 / 国产 ROM 的「自启动 / 后台高耗电 / 最近任务锁定」指引。
+5. 版本 `versionCode 1026` / `versionName 0.119.0-beta.3-a11.3`。
+
+**为什么 Android 11 更容易被杀**：11 没有 Android 12 的 cached-app freezer 和 phantom
+process killer，所以剩下的主要是厂商（vivo/OPPO/小米/华为）的「后台高耗电」「自启动」管理和
+省电模式，这些不在 app 权限内 —— app 侧能做的只有：常驻前台服务 + 自动持锁 + 引导用户放行。
+若测试机仍被杀，让用户在系统设置里放行 Termux 的「自启动」「后台高耗电/允许后台活动」，
+并在最近任务里下拉锁定；这也解释为什么同版本在部分机器上正常、部分机器上死活保不住。

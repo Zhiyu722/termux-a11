@@ -206,7 +206,7 @@
 
                 <!-- Battery Optimizations Dialog -->
                 <string name="battery_optimization_dialog_title">Keep Termux alive in the background?</string>
-                <string name="battery_optimization_dialog_message">Termux runs your projects while in the background, but some devices may kill it to save battery.\n\nAllow Termux to ignore battery optimizations so your running projects are not stopped?</string>
+                <string name="battery_optimization_dialog_message">Termux runs your projects while in the background, but some devices may kill it to save battery.\n\nAllow Termux to ignore battery optimizations so your running projects are not stopped.\n\nOn Android 11 and older (especially vivo/OPPO/Xiaomi/Huawei), also allow Termux to auto-start and to run in the background in Settings → Battery, and lock it in the recent-apps list.</string>
                 <string name="battery_optimization_dialog_positive">Allow</string>
                 <string name="battery_optimization_dialog_negative">Not now</string>
 

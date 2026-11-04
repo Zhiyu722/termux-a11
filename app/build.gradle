@@ -55,8 +55,8 @@ android {
     defaultConfig {
         minSdkVersion project.ext.buildMinSdk
         targetSdkVersion project.ext.buildTargetSdk
-        versionCode 1025
-        versionName "0.119.0-beta.3-a11.2"
+        versionCode 1026
+        versionName "0.119.0-beta.3-a11.3"
 
         if (appVersionName) versionName = appVersionName
         validateVersionName(versionName)

@@ -2,8 +2,8 @@
 
 本仓库基于官方 [termux/termux-app](https://github.com/termux/termux-app) 的 `master` 分支（含 `v0.119.0-beta.3` 之后的全部上游修复），在其之上叠加下列定制改动。
 
-- 版本：`versionCode 1025` / `versionName 0.119.0-beta.3-a11.2`
-- 说明：`versionCode` 为 `1025`，高于官方 `v0.119.0-beta.3` 的 `1022`，因此可以直接覆盖安装到官方 beta 版之上（签名均为上游 `testkey` debug 签名）。
+- 版本：`versionCode 1026` / `versionName 0.119.0-beta.3-a11.3`
+- 说明：`versionCode` 为 `1026`，高于官方 `v0.119.0-beta.3` 的 `1022`，因此可以直接覆盖安装到官方 beta 版之上（签名均为上游 `testkey` debug 签名）。
 
 ## 相对官方 v0.119.0-beta.3 / v0.118.0 的改动
 
@@ -54,7 +54,7 @@
 
 ### 5. 版本号
 
-`app/build.gradle`：`versionCode 1025` / `versionName "0.119.0-beta.3-a11.2"`。
+`app/build.gradle`：`versionCode 1026` / `versionName "0.119.0-beta.3-a11.3"`。
 
 ### 6. bootstrap 变体版本区间校验（移植自 beta 分支 `46cd5143`）
 
@@ -93,6 +93,32 @@
 
 > 说明：Android 12+ 的 *phantom process killer* 不在 app 权限范围内，若在后台跑大量子进程
 > （如 proot 容器）仍被杀，需要 adb/shell 侧关闭：
+> `settings put global settings_enable_monitor_phantom_procs false`。
+
+### 8. 彻底移除 app 内的 stop 路径 + 运行期间自动持锁（`v0.119.0-beta.3-a11.3`，2026-11-04）
+
+`v0.119.0-beta.3-a11.2` 返测后反馈「还是会 stop」，说明只改 `onDestroy()` 不够：服务自身仍有
+「没事就自己停掉」的代码，而服务一停，进程就从 `FOREGROUND_SERVICE` 掉回 cached，进而被系统的
+cached-app freezer / phantom process killer 冻住或杀掉，会话里的项目也就跟着停。
+
+- `TermuxService.updateNotification()`
+  - **删除**了「没有会话且没有 wakelock 就 `requestStopService()`」的分支。
+    现在 app 只有在用户主动点通知栏 **Exit**（`ACTION_STOP_SERVICE`，会显式置 `mWantsToStop`
+    并清理会话）时才停服务；其余任何路径都不会自己停。前台服务（常驻通知）因此覆盖 app 的
+    整个生命周期，进程始终处于 `FOREGROUND_SERVICE` 状态，不会被当作 cached 进程冻结。
+- `TermuxService` 自动保活锁
+  - 新增 `syncKeepAliveWakeLock()`：只要有会话/任务在跑，就自动持有 `PARTIAL_WAKE_LOCK` +
+    `WIFI_MODE_FULL_HIGH_PERF`，最后一个会话/任务退出时自动释放。屏息/锁屏时内核不会把 app
+    进程挂起（国产 ROM 上「挂后台一会儿就停」的典型机制）。
+  - 自动持锁**不会**弹「忽略电池优化」系统对话框（只有用户手动点通知栏里的 Wakelock 才弹）；
+    用户仍可从通知栏手动释放锁。
+  - `actionAcquireWakeLock()` 拆成 `acquireWakeLocks(boolean requestBatteryOptimizationWhitelist)`，
+    供手动/自动两条路径复用。
+- 版本 `versionCode 1026` / `versionName 0.119.0-beta.3-a11.3`。
+
+> 仍有系统层限制：Android 12+ 的 phantom process killer、厂商「后台高耗电/自启动」管理不在
+> app 权限内。测试机若仍被杀，请在系统设置里同时放行「自启动」「后台高耗电/允许后台活动」，
+> 并在最近任务里锁定 Termux；有 adb/root 时再执行
 > `settings put global settings_enable_monitor_phantom_procs false`。
 
 ## 已包含的上游新版能力（`v0.119.0-beta.3` 及之后）
