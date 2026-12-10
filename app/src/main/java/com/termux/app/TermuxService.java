@@ -120,6 +120,8 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         runStartForeground();
 
         SystemEventReceiver.registerPackageUpdateEvents(this);
+        unsetTermuxTerminalSessionClient();
+        syncKeepAliveWakeLock();
     }
 
     @SuppressLint("Wakelock")
@@ -170,7 +172,11 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     public void onDestroy() {
         Logger.logVerbose(LOG_TAG, "onDestroy");
 
-        TermuxShellUtils.clearTermuxTMPDIR(true);
+        // A service restart is not an app exit: live shells may still use sockets/files in TMPDIR.
+        if (mWantsToStop) {
+            TermuxShellUtils.clearTermuxTMPDIR(true);
+            TermuxShellManager.onAppExit(this);
+        }
 
         actionReleaseWakeLock(false);
         // Do NOT kill running sessions when the service is destroyed by the system (e.g. an
@@ -181,11 +187,10 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         // "Exit" notification action, `actionStopService()` -> `killAllTermuxExecutionCommands()`
         // has already handled the cleanup and set `mWantsToStop`, so no sessions are leaked.
 
-        TermuxShellManager.onAppExit(this);
-
         SystemEventReceiver.unregisterPackageUpdateEvents(this);
 
         runStopForeground();
+        super.onDestroy();
     }
 
     @Override
