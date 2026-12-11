@@ -53,10 +53,11 @@ android {
     }
 
     defaultConfig {
+        applicationId "com.zhiyu.termux"
         minSdkVersion project.ext.buildMinSdk
         targetSdkVersion project.ext.buildTargetSdk
-        versionCode 1026
-        versionName "0.119.0-beta.3-a11.3"
+        versionCode 1027
+        versionName "0.119.0-beta.3-a11.4"
 
         if (appVersionName) versionName = appVersionName
         validateVersionName(versionName)
@@ -69,7 +70,7 @@ android {
                 project.ext.bootstrapMaxRelease ? "\"" + project.ext.bootstrapMaxRelease + "\"" : "null"
         buildConfigField "String", "TERMUX_PACKAGE_VARIANT", "\"" + project.ext.packageVariant + "\"" // Used by TermuxApplication class
 
-        manifestPlaceholders.TERMUX_PACKAGE_NAME = "com.termux"
+        manifestPlaceholders.TERMUX_PACKAGE_NAME = "com.zhiyu.termux"
         manifestPlaceholders.TERMUX_APP_NAME = "Termux"
         manifestPlaceholders.TERMUX_API_APP_NAME = "Termux:API"
         manifestPlaceholders.TERMUX_BOOT_APP_NAME = "Termux:Boot"
@@ -77,6 +78,8 @@ android {
         manifestPlaceholders.TERMUX_STYLING_APP_NAME = "Termux:Styling"
         manifestPlaceholders.TERMUX_TASKER_APP_NAME = "Termux:Tasker"
         manifestPlaceholders.TERMUX_WIDGET_APP_NAME = "Termux:Widget"
+
+        ndk { abiFilters "arm64-v8a" }
 
         externalNativeBuild {
             ndkBuild {
@@ -89,7 +92,7 @@ android {
                 enable ((gradle.startParameter.taskNames.any { it.contains("Debug") } && splitAPKsForDebugBuilds == "1") ||
                     (gradle.startParameter.taskNames.any { it.contains("Release") } && splitAPKsForReleaseBuilds == "1"))
                 reset ()
-                include 'x86', 'x86_64', 'armeabi-v7a', 'arm64-v8a'
+                include 'arm64-v8a'
                 universalApk true
             }
         }
@@ -235,6 +238,17 @@ clean {
 
 task downloadBootstraps() {
     doLast {
+        // Forked packages require binaries built for the matching private data directory.
+        def bootstrapDir = System.getenv("TERMUX_CUSTOM_BOOTSTRAP_DIR")
+        if (!bootstrapDir) throw new GradleException("com.zhiyu.termux requires a custom bootstrap; see docs/zhiyu-build.md")
+        def source = new File(bootstrapDir, "bootstrap-aarch64.zip")
+        def sums = new File(bootstrapDir, "SHA256SUMS")
+        if (!source.isFile() || !sums.isFile()) throw new GradleException("Custom bootstrap or SHA256SUMS missing")
+        def expected = sums.readLines().find { it.trim().endsWith("bootstrap-aarch64.zip") }?.tokenize()?.first()
+        def actual = java.security.MessageDigest.getInstance("SHA-256").digest(source.bytes).encodeHex().toString()
+        if (actual != expected) throw new GradleException("Custom bootstrap checksum mismatch")
+        copy { from source; into "src/main/cpp" }
+        return
         def packageVariant = project.ext.packageVariant
         if (packageVariant == "apt-android-7") {
             def version = "2026.02.12-r1" + "%2B" + "apt.android-7"
