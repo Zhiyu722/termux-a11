@@ -10,8 +10,25 @@ p.write_text(s)
 p = Path('scripts/build-bootstraps.sh')
 s = p.read_text().replace('add_termux_bootstrap_second_stage_files "$package_arch"', 'add_termux_bootstrap_second_stage_files "$TERMUX_ARCH"')
 p.write_text(s)
+# PRoot exposes Android files while running Linux-host tools.
+p = Path('build-package.sh')
+s = p.read_text().replace('if [[ "$(uname -o)" == "Android" || -e "/system/bin/app_process" ]]; then', 'if false; then # Local Linux-host build inside PRoot')
+p.write_text(s)
+p = Path('scripts/build-bootstraps.sh')
+s = p.read_text().replace('TERMUX_PACKAGES_DIRECTORY="/home/builder/termux-packages"', 'TERMUX_PACKAGES_DIRECTORY="$TERMUX_SCRIPTDIR"')
+s = s.replace('\t\ttermux_step_handle_buildarch', '\t\t: # One architecture only; do not move host /data/data')
+p.write_text(s)
+p = Path('scripts/build/termux_step_handle_buildarch.sh')
+p.write_text('termux_step_handle_buildarch() { :; }\n')
 PY
-./scripts/run-docker.sh ./scripts/build-bootstraps.sh --architectures aarch64 --add curl,bzip2,xz-utils
+# Build directly on this host; Docker and CI are not used.
+: "${NDK:?Set NDK to the local Android NDK directory}"
+export ANDROID_HOME="${ANDROID_HOME:-/opt/android-sdk}"
+export PATH=/usr/bin:/bin
+export TERMUX_PKG_MAKE_PROCESSES="${TERMUX_PKG_MAKE_PROCESSES:-2}"
+export TERMUX_ON_DEVICE_BUILD=false
+export TMPDIR="${TMPDIR:-/tmp}"
+./scripts/build-bootstraps.sh --architectures aarch64 --add curl,bzip2,xz-utils
 mkdir -p ../custom-bootstrap
 cp bootstrap-aarch64.zip ../custom-bootstrap/
 printf '%s\n' com.zhiyu.termux > ../custom-bootstrap/package-name.txt

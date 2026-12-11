@@ -38,7 +38,7 @@ public final class AppShell {
 
     private final Process mProcess;
     private final ExecutionCommand mExecutionCommand;
-    private final AppShellClient mAppShellClient;
+    private volatile AppShellClient mAppShellClient;
 
     private static final String LOG_TAG = "AppShell";
 
@@ -48,6 +48,12 @@ public final class AppShell {
         this.mExecutionCommand = executionCommand;
         this.mAppShellClient = appShellClient;
     }
+
+    /** Transfer completion callbacks when the owning service is recreated. */
+    public void setAppShellClient(AppShellClient client) {
+        mAppShellClient = client;
+    }
+
 
     /**
      * Start execution of an {@link ExecutionCommand} with {@link Runtime#exec(String[], String[], File)}.

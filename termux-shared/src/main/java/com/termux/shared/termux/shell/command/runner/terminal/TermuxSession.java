@@ -33,7 +33,7 @@ public class TermuxSession {
 
     private final TerminalSession mTerminalSession;
     private final ExecutionCommand mExecutionCommand;
-    private final TermuxSessionClient mTermuxSessionClient;
+    private volatile TermuxSessionClient mTermuxSessionClient;
     private final boolean mSetStdoutOnExit;
 
     private static final String LOG_TAG = "TermuxSession";
@@ -45,6 +45,12 @@ public class TermuxSession {
         this.mTermuxSessionClient = termuxSessionClient;
         this.mSetStdoutOnExit = setStdoutOnExit;
     }
+
+    /** Transfer completion callbacks when the owning service is recreated. */
+    public void setTermuxSessionClient(TermuxSessionClient client) {
+        mTermuxSessionClient = client;
+    }
+
 
     /**
      * Start execution of an {@link ExecutionCommand} with {@link Runtime#exec(String[], String[], File)}.

@@ -120,6 +120,11 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         runStartForeground();
 
         SystemEventReceiver.registerPackageUpdateEvents(this);
+        // The shell manager outlives a service instance within the same app process.
+        for (TermuxSession session : mShellManager.mTermuxSessions)
+            session.setTermuxSessionClient(this);
+        for (AppShell task : mShellManager.mTermuxTasks)
+            task.setAppShellClient(this);
         unsetTermuxTerminalSessionClient();
         syncKeepAliveWakeLock();
     }
@@ -351,15 +356,22 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     }
 
     /**
-     * Keep a partial wake lock while any session or task is running, so that the kernel does not
-     * suspend the app process (and with it every child process of the terminal sessions) when the
-     * device is idle with the screen off. This is what "Termux is stopped in the background" looks
-     * like on devices with aggressive power management, and it cannot be fixed by only handling the
-     * service lifecycle. The lock is released automatically when the last session/task exits and the
-     * user can still release it manually from the notification.
+     * Prevent CPU suspend while commands run. A wake lock does not prevent Android or OEM SIGKILL.
+     * Finished transcripts remain visible but do not require a lock. Users can release locks from
+     * the notification; locks are recalculated on the next command lifecycle event.
      */
     private synchronized void syncKeepAliveWakeLock() {
-        boolean hasRunningCommands = !mShellManager.mTermuxSessions.isEmpty() || !mShellManager.mTermuxTasks.isEmpty();
+        if (mWantsToStop) {
+            actionReleaseWakeLock(false);
+            return;
+        }
+        boolean hasRunningCommands = !mShellManager.mTermuxTasks.isEmpty();
+        for (TermuxSession session : mShellManager.mTermuxSessions) {
+            if (session.getTerminalSession().isRunning()) {
+                hasRunningCommands = true;
+                break;
+            }
+        }
         if (hasRunningCommands) {
             if (mWakeLock == null) {
                 Logger.logDebug(LOG_TAG, "Acquiring WakeLocks automatically for running sessions/tasks");
@@ -369,6 +381,14 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             Logger.logDebug(LOG_TAG, "Releasing WakeLocks automatically, no sessions/tasks are running");
             actionReleaseWakeLock(false);
         }
+    }
+
+    /** Keep an exited session's transcript without holding locks for a dead process. */
+    public void onTerminalSessionFinished(TerminalSession session) {
+        if (session.getExitStatus() == -9)
+            Logger.logWarn(LOG_TAG, "Terminal shell was killed by SIGKILL (signal 9); its process cannot be resumed.");
+        syncKeepAliveWakeLock();
+        updateNotification();
     }
 
     /** Process action to release Power and Wi-Fi WakeLocks. */
@@ -900,12 +920,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
     /** Update the shown foreground service notification after making any changes that affect it. */
     private synchronized void updateNotification() {
-        // Never stop the service from inside the app. Keeping the foreground notification alive keeps
-        // the app in the FOREGROUND_SERVICE process state for its whole lifetime; stopping the service
-        // (as was done here when the last session/wake lock went away) demoted the process to a cached
-        // one, after which the cached app freezer and the phantom process killer could stop the app and
-        // every process running inside it. The only supported way to stop Termux is the explicit
-        // "Exit" notification action (`ACTION_STOP_SERVICE`), which intentionally kills the sessions.
+        if (mWantsToStop) return;
+        // Keep the foreground notification until an explicit Exit action. Foreground priority
+        // reduces background restrictions but cannot guarantee protection from system termination.
         ((NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE)).notify(TermuxConstants.TERMUX_APP_NOTIFICATION_ID, buildNotification());
     }
 

@@ -68,16 +68,10 @@ final class TermuxInstaller {
     /** The path of the apt sources list file, relative to the termux prefix directory. */
     private static final String APT_SOURCES_LIST_FILE_RELATIVE_PATH = "etc/apt/sources.list";
 
-    /**
-     * The apt sources list that is written to {@link #APT_SOURCES_LIST_FILE_RELATIVE_PATH} after the
-     * bootstrap packages have been installed, replacing the default official repository with the
-     * Tsinghua University (TUNA) mirror so that `pkg install`/`apt install` works out of the box from
-     * China. The user can still switch to another mirror later, either by running `termux-change-repo`
-     * or by editing `$PREFIX/etc/apt/sources.list` manually, which will not be overwritten again by the
-     * app unless the bootstrap is reinstalled.
-     */
+    /** Standard Termux repositories contain binaries for com.termux, not this private prefix. */
     private static final String DEFAULT_APT_SOURCES_LIST =
-        "deb https://mirrors.tuna.tsinghua.edu.cn/termux/apt/termux-main stable main\n";
+        "# com.zhiyu.termux requires packages built for /data/data/com.zhiyu.termux/files/usr.\n" +
+        "# Configure a matching custom repository here; standard Termux mirrors are incompatible.\n";
 
     /** Performs bootstrap setup if necessary. */
     static void setupBootstrapIfNeeded(final Activity activity, final Runnable whenDone) {
@@ -273,14 +267,14 @@ final class TermuxInstaller {
     /**
      * Write {@link #DEFAULT_APT_SOURCES_LIST} to {@link #APT_SOURCES_LIST_FILE_RELATIVE_PATH} inside
      * the termux prefix directory, overwriting the apt sources list that was extracted from the
-     * bootstrap archive. This only applies the mirror for new bootstrap installations (and when the
-     * prefix is reinstalled), any later manual changes by the user are preserved.
+     * bootstrap archive. Only new/reinstalled prefixes are changed; later manual custom repository
+     * configuration is preserved.
      */
     private static void writeDefaultAptSourcesList() {
         File sourcesListFile = new File(TERMUX_PREFIX_DIR, APT_SOURCES_LIST_FILE_RELATIVE_PATH);
 
         // The bootstrap archive should already contain the "etc/apt" directory, but create it just in
-        // case it does not exist so that the mirror can still be set.
+        // case it does not exist so that the repository configuration can still be written.
         File aptSourcesListDir = sourcesListFile.getParentFile();
         if (aptSourcesListDir != null && !aptSourcesListDir.exists()) {
             if (!aptSourcesListDir.mkdirs() && !aptSourcesListDir.exists()) {
