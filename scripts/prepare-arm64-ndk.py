@@ -9,7 +9,8 @@ for p in bin_dir.iterdir():
         continue
     with p.open('rb') as f:
         header = f.read(20)
-    if header[:4] != b'\x7fELF' or int.from_bytes(header[18:20], 'little') != 62:
+    is_clang_wrapper = p.name == 'clang-21' and header[:2] == b'#!'
+    if not is_clang_wrapper and (header[:4] != b'\x7fELF' or int.from_bytes(header[18:20], 'little') != 62):
         continue
     name = p.name
     candidate = 'clang-21' if name == 'clang-21' else name
@@ -19,7 +20,7 @@ for p in bin_dir.iterdir():
         continue
     p.unlink()
     if name == 'clang-21':
-        p.write_text('#!/bin/sh\nbin_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\ncase "$0" in *++) set -- --driver-mode=g++ -stdlib=libc++ "$@";; esac\nexec /usr/bin/clang-21 --sysroot="$bin_dir/../sysroot" -resource-dir="$bin_dir/../lib/clang/21" --rtlib=compiler-rt --unwindlib=libunwind -fuse-ld=/usr/bin/ld.lld-21 "$@"\n')
+        p.write_text('#!/bin/sh\nbin_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\ncase "$0" in *++) set -- --driver-mode=g++ -stdlib=libc++ "$@";; esac\nexec /usr/bin/clang-21 --sysroot="$bin_dir/../sysroot" -resource-dir="$bin_dir/../lib/clang/21" -Wno-unused-command-line-argument --rtlib=compiler-rt --unwindlib=libunwind -fuse-ld=/usr/bin/ld.lld-21 "$@"\n')
         p.chmod(0o755)
     else:
         p.symlink_to(native)

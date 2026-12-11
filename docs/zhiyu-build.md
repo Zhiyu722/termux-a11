@@ -19,6 +19,20 @@ To reproduce locally with Java 17, Android SDK/NDK and Linux build dependencies:
 3. Set TERMUX_CUSTOM_BOOTSTRAP_DIR to the absolute custom-bootstrap directory.
 4. Run ./gradlew :terminal-emulator:testDebugUnitTest :app:assembleDebug.
 
+On this ARM64 PRoot host, run builds with `PATH=/usr/bin:/bin` and
+`JAVA_HOME=/usr/lib/jvm/java-17-openjdk-arm64`. The local Android resource
+compiler wrapper is supplied with
+`-Pandroid.aapt2FromMavenOverride=/opt/android-sdk/native-tools/aapt2`.
+The wrapper invokes the host Termux aapt2 and sets its library path only for
+that process. A fresh ARM64 Linux host must provide a compatible native aapt2.
+
+The bootstrap preparation uses native CMake, Ninja and an elf-cleaner built
+from pinned sources. GNU downloads use a mirror while retaining upstream
+SHA256 checks. The Android SELinux source mirror is checked against commit
+`1cbcdf624c248c66cd6153311d3e681ba1f9ff2a` before caching an unpatched archive.
+Builds preserve the current host's `/data/data` directories; only the custom
+package prefix is used for installation staging.
+
 Packages installed afterwards must also be built for this custom prefix;
 ordinary com.termux binary repositories are incompatible. New installations
 leave sources.list commented out instead of installing incompatible binaries;
