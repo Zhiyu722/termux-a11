@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd "$(dirname "$0")/../termux-packages"
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+"$script_dir/prepare-local-bootstrap-tools.sh"
+cd "$script_dir/../termux-packages"
 python3 - <<'PY'
 from pathlib import Path
 p = Path('scripts/properties.sh')
@@ -27,6 +29,8 @@ export ANDROID_HOME="${ANDROID_HOME:-/opt/android-sdk}"
 export PATH=/usr/bin:/bin
 export TERMUX_PKG_MAKE_PROCESSES="${TERMUX_PKG_MAKE_PROCESSES:-2}"
 export TERMUX_ON_DEVICE_BUILD=false
+export TERMUX_JAVA_HOME="${TERMUX_JAVA_HOME:-/usr/lib/jvm/java-17-openjdk-arm64}"
+export TERMUX_HOST_LLVM_MAJOR_VERSION=21
 export TMPDIR="${TMPDIR:-/tmp}"
 ./scripts/build-bootstraps.sh --architectures aarch64 --add curl,bzip2,xz-utils
 mkdir -p ../custom-bootstrap
