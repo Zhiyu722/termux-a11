@@ -6,6 +6,7 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Typeface;
 import android.os.Build;
@@ -312,7 +313,13 @@ public final class TerminalView extends View {
         // initially started with the alternate view or if activity is returned to from another app
         // and the alternate view was the one selected the last time.
         if (mClient.isTerminalViewSelected()) {
-            if (mClient.shouldEnforceCharBasedInput()) {
+            if (isHardKeyboardConnected()) {
+                // TYPE_NULL routes hardware key events straight to the terminal and prevents IMEs
+                // from composing text. Use a normal text connection while a physical keyboard is
+                // attached so IMEs can compose languages such as Chinese Pinyin and commit the
+                // resulting Unicode text through commitText().
+                outAttrs.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_NORMAL;
+            } else if (mClient.shouldEnforceCharBasedInput()) {
                 // Some keyboards seems do not reset the internal state on TYPE_NULL.
                 // Affects mostly Samsung stock keyboards.
                 // https://github.com/termux/termux-app/issues/686
@@ -435,6 +442,13 @@ public final class TerminalView extends View {
             }
 
         };
+    }
+
+    /** Check whether a physical keyboard is present in the current device configuration. */
+    private boolean isHardKeyboardConnected() {
+        Configuration configuration = getResources().getConfiguration();
+        return configuration.keyboard != Configuration.KEYBOARD_NOKEYS
+            || configuration.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO;
     }
 
     @Override

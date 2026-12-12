@@ -239,8 +239,8 @@ final class TermuxInstaller {
 
                     Logger.logInfo(LOG_TAG, "Bootstrap packages installed successfully.");
 
-                    // Replace the default official apt repository with the Tsinghua University (TUNA)
-                    // mirror before the packages are ever used by the user.
+                    // Official repositories contain binaries for the original app's prefix.
+                    // Require a matching custom repository before installing additional packages.
                     writeDefaultAptSourcesList();
 
                     // Recreate env file since termux prefix was wiped earlier
