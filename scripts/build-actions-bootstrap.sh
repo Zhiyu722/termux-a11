@@ -9,6 +9,13 @@ p.write_text(s)
 p=Path('scripts/build-bootstraps.sh')
 s=p.read_text().replace('add_termux_bootstrap_second_stage_files "$package_arch"', 'add_termux_bootstrap_second_stage_files "$TERMUX_ARCH"')
 p.write_text(s)
+p=Path('packages/nano/build.sh')
+s=p.read_text()
+old='https://nano-editor.org/dist/latest/nano-$TERMUX_PKG_VERSION.tar.xz'
+new='https://ftp.gnu.org/gnu/nano/nano-$TERMUX_PKG_VERSION.tar.xz'
+if old not in s:
+    raise SystemExit('Expected nano 9.3 source URL was not found')
+p.write_text(s.replace(old, new))
 PATCH
 ./scripts/run-docker.sh ./scripts/build-bootstraps.sh --architectures aarch64 --add libcurl,bzip2,xz-utils
 mkdir -p ../custom-bootstrap
