@@ -16,6 +16,14 @@ new='https://ftp.gnu.org/gnu/nano/nano-$TERMUX_PKG_VERSION.tar.xz'
 if old not in s:
     raise SystemExit('Expected nano 9.3 source URL was not found')
 p.write_text(s.replace(old, new))
+p=Path('packages/termux-am/build.sh')
+s=p.read_text()
+needle='termux_step_post_get_source() {\n'
+addition=('\t# Use a mirror for Maven Central to avoid transient HTTP 429 responses.\n'
+          '\tsed -i \'/mavenCentral()/i\\        maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }\' "$TERMUX_PKG_SRCDIR/build.gradle"\n')
+if needle not in s:
+    raise SystemExit('Expected termux-am post-source hook was not found')
+p.write_text(s.replace(needle, needle + addition, 1))
 PATCH
 ./scripts/run-docker.sh ./scripts/build-bootstraps.sh --architectures aarch64 --add libcurl,bzip2,xz-utils
 mkdir -p ../custom-bootstrap
