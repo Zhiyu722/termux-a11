@@ -10,4 +10,4 @@ if [ ! -d "$ndk" ]; then
 fi
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang"
 export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
-cargo build --manifest-path rust/termux-core/Cargo.toml --release --target aarch64-linux-android
+cargo build --locked --manifest-path rust/termux-core/Cargo.toml --release --target aarch64-linux-android

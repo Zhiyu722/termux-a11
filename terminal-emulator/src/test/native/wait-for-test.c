@@ -1,6 +1,8 @@
 #define _GNU_SOURCE
 #include <assert.h>
 #include <limits.h>
+#include <signal.h>
+#include <unistd.h>
 #include <sys/time.h>
 #include "../../main/jni/termux.c"
 

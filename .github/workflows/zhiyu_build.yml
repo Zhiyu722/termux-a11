@@ -58,7 +58,11 @@ jobs:
           key: rust-core-${{ runner.os }}-1.85.1-${{ hashFiles('rust/termux-core/Cargo.toml', 'rust/termux-core/src/**') }}
           restore-keys: rust-core-${{ runner.os }}-1.85.1-
       - name: Test Rust process core
-        run: cargo test --manifest-path rust/termux-core/Cargo.toml -- --test-threads=1
+        run: |
+          cargo test --locked --manifest-path rust/termux-core/Cargo.toml -- --test-threads=1
+          cargo build --locked --manifest-path rust/termux-core/Cargo.toml
+          cc -Wall -Wextra -Werror -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" terminal-emulator/src/test/native/wait-for-test.c rust/termux-core/target/debug/libzhiyu_termux_core.a -ldl -lpthread -lm -o /tmp/termux-wait-test
+          /tmp/termux-wait-test
       - name: Build Rust process core for Android ARM64
         run: bash scripts/build-rust-core.sh
       - name: Compile and test
