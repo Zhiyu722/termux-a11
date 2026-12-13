@@ -44,6 +44,23 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
+      - name: Set up Rust
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal
+          rustup default 1.85.1
+          rustup target add aarch64-linux-android
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/termux-core/target
+          key: rust-core-${{ runner.os }}-1.85.1-${{ hashFiles('rust/termux-core/Cargo.toml', 'rust/termux-core/src/**') }}
+          restore-keys: rust-core-${{ runner.os }}-1.85.1-
+      - name: Test Rust process core
+        run: cargo test --manifest-path rust/termux-core/Cargo.toml -- --test-threads=1
+      - name: Build Rust process core for Android ARM64
+        run: bash scripts/build-rust-core.sh
       - name: Compile and test
         env:
           TERMUX_CUSTOM_BOOTSTRAP_DIR: ${{ github.workspace }}/custom-bootstrap

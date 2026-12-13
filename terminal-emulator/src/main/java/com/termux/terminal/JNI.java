@@ -1,7 +1,7 @@
 package com.termux.terminal;
 
 /**
- * Native methods for creating and managing pseudoterminal subprocesses. C code is in jni/termux.c.
+ * Native methods for pseudoterminal subprocesses. Rust core: rust/termux-core; JNI adapter: jni/termux.c.
  */
 final class JNI {
 

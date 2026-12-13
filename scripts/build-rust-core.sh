@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ndk_version=$(sed -n 's/^ndkVersion=//p' gradle.properties)
+sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+: "${sdk_root:?Android SDK must be configured}"
+ndk="$sdk_root/ndk/$ndk_version"
+if [ ! -d "$ndk" ]; then
+    sdkmanager "ndk;$ndk_version"
+fi
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang"
+export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
+cargo build --manifest-path rust/termux-core/Cargo.toml --release --target aarch64-linux-android
