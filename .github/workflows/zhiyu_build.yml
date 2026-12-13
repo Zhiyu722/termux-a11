@@ -3,13 +3,54 @@ on:
   push:
     branches: [master]
   workflow_dispatch:
+    inputs:
+      startup_baseline:
+        description: 'Optional full commit SHA for an Android 11 startup comparison instead of an ARM64 build'
+        type: string
+        required: false
 permissions:
   contents: read
 concurrency:
-  group: zhiyu-build-${{ github.ref }}
+  group: zhiyu-${{ inputs.startup_baseline && 'startup' || 'build' }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  startup:
+    if: github.event_name == 'workflow_dispatch' && inputs.startup_baseline != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check baseline commit format
+        env:
+          BASELINE: ${{ inputs.startup_baseline }}
+        run: '[[ "$BASELINE" =~ ^[a-fA-F0-9]{40}$ ]]'
+      - name: Check out candidate
+        uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+      - name: Check out baseline
+        uses: actions/checkout@v4
+        with:
+          path: baseline
+          ref: ${{ inputs.startup_baseline }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
+      - name: Prepare Android 11 x86_64 emulator and toolchain
+        run: bash candidate/scripts/ci-startup.sh prepare
+      - name: Build baseline with the startup probe
+        run: bash candidate/scripts/ci-startup.sh baseline
+      - name: Build candidate with the same startup probe
+        run: bash candidate/scripts/ci-startup.sh candidate
+      - name: Compare cold starts and verify visible terminal output
+        run: bash candidate/scripts/ci-startup.sh measure
   build:
+    if: github.event_name != 'workflow_dispatch' || inputs.startup_baseline == ''
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:

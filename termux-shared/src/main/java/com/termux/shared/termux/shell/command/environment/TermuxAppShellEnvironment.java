@@ -99,7 +99,8 @@ public class TermuxAppShellEnvironment {
         String packageName = TermuxConstants.TERMUX_PACKAGE_NAME;
         PackageInfo packageInfo = PackageUtils.getPackageInfoForPackage(currentPackageContext, packageName);
         if (packageInfo == null) return;
-        ApplicationInfo applicationInfo = PackageUtils.getApplicationInfoForPackage(currentPackageContext, packageName);
+        ApplicationInfo applicationInfo = isTermuxApp ? currentPackageContext.getApplicationInfo()
+            : PackageUtils.getApplicationInfoForPackage(currentPackageContext, packageName);
         if (applicationInfo == null || !applicationInfo.enabled) return;
 
         HashMap<String, String> environment = new HashMap<>();
@@ -109,7 +110,8 @@ public class TermuxAppShellEnvironment {
         ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERMUX_APP__VERSION_CODE, String.valueOf(PackageUtils.getVersionCodeForPackage(packageInfo)));
 
         ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERMUX_APP__PACKAGE_NAME, packageName);
-        ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERMUX_APP__PID, TermuxUtils.getTermuxAppPID(currentPackageContext));
+        ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERMUX_APP__PID,
+            isTermuxApp ? Integer.toString(android.os.Process.myPid()) : TermuxUtils.getTermuxAppPID(currentPackageContext));
         ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERMUX_APP__UID, String.valueOf(PackageUtils.getUidForPackage(applicationInfo)));
         ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERMUX_APP__TARGET_SDK, String.valueOf(PackageUtils.getTargetSDKForPackage(applicationInfo)));
         ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERMUX_APP__IS_DEBUGGABLE_BUILD, PackageUtils.isAppForPackageADebuggableBuild(applicationInfo));
@@ -118,7 +120,7 @@ public class TermuxAppShellEnvironment {
 
         putTermuxAPKSignature(currentPackageContext, environment);
 
-        Context termuxPackageContext = TermuxUtils.getTermuxPackageContext(currentPackageContext);
+        Context termuxPackageContext = isTermuxApp ? currentPackageContext : TermuxUtils.getTermuxPackageContext(currentPackageContext);
         if (termuxPackageContext != null) {
             // An app that does not have the same sharedUserId as termux app will not be able to get
             // get termux context's classloader to get BuildConfig.TERMUX_PACKAGE_VARIANT via reflection.

@@ -21,7 +21,7 @@
         <item name="colorPrimary">@color/black</item>
         <item name="colorPrimaryVariant">@color/black</item>
 
-        <item name="android:windowBackground">@color/black</item>
+        <item name="android:windowBackground">@drawable/termux_launch</item>
 
         <!-- Avoid action mode toolbar pushing down terminal content when
              selecting text on pre-6.0 (non-floating toolbar). -->

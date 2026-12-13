@@ -50,6 +50,7 @@ import com.termux.app.terminal.io.TerminalToolbarViewPager;
 import com.termux.app.terminal.TermuxTerminalViewClient;
 import com.termux.shared.termux.extrakeys.ExtraKeysView;
 import com.termux.shared.termux.interact.TextInputDialogUtils;
+import com.termux.shared.errors.Error;
 import com.termux.shared.logger.Logger;
 import com.termux.shared.termux.TermuxUtils;
 import com.termux.shared.termux.settings.properties.TermuxAppSharedProperties;
@@ -64,6 +65,7 @@ import com.termux.view.TerminalViewClient;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.view.OneShotPreDrawListener;
 import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.viewpager.widget.ViewPager;
 
@@ -88,6 +90,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
      * {@link #onServiceConnected(ComponentName, IBinder)}.
      */
     TermuxService mTermuxService;
+    private TermuxService pendingService;
+    private final Runnable attachWhenReady = this::attachPendingService;
 
     /**
      * The {@link TerminalView} shown in  {@link TermuxActivity} that displays the terminal.
@@ -205,16 +209,13 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (savedInstanceState != null)
             mIsActivityRecreated = savedInstanceState.getBoolean(ARG_ACTIVITY_RECREATED, false);
 
-        // Delete ReportInfo serialized object files from cache older than 14 days
-        ReportActivity.deleteReportInfoFilesOlderThanXDays(this, 14, false);
-
-        // Load Termux app SharedProperties from disk
         mProperties = TermuxAppSharedProperties.getProperties();
-        reloadProperties();
+        mProperties.refreshTermuxPropertiesIfChanged();
 
         setActivityTheme();
 
         super.onCreate(savedInstanceState);
+        getWindow().setBackgroundDrawableResource(android.R.color.black);
 
         setContentView(R.layout.activity_termux);
 
@@ -256,8 +257,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         registerForContextMenu(mTerminalView);
 
-        FileReceiverActivity.updateFileReceiverActivityComponentsState(this);
-
         try {
             // Start the {@link TermuxService} and make it run regardless of who is bound to it
             Intent serviceIntent = new Intent(this, TermuxService.class);
@@ -277,9 +276,17 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             return;
         }
 
-        // Send the {@link TermuxConstants#BROADCAST_TERMUX_OPENED} broadcast to notify apps that Termux
-        // app has been opened.
-        TermuxUtils.sendTermuxOpenedBroadcast(this);
+        // Leave the first traversal free of plugin discovery and cache maintenance.
+        Context app = getApplicationContext();
+        OneShotPreDrawListener.add(content, () -> content.post(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            FileReceiverActivity.updateFileReceiverActivityComponentsState(app);
+            new Thread(() -> {
+                TermuxUtils.sendTermuxOpenedBroadcast(app);
+                Error error = ReportActivity.deleteReportInfoFilesOlderThanXDays(app, 14, true);
+                if (error != null) Logger.logErrorExtended(LOG_TAG, error.toString());
+            }, "TermuxAfterDraw").start();
+        }));
 
         // On Android 11+ the app needs either the legacy storage permission (READ/WRITE_EXTERNAL_STORAGE,
         // which still grants full access to /sdcard on Android 11-13 for apps targeting sdk <= 29) or the
@@ -297,8 +304,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         // the background (common on aggressive OEM ROMs like OriginOS/ColorOS/MIUI). Show a
         // dialog with a button instead of nagging: it is only triggered once per install.
         if (savedInstanceState == null && !mIsActivityRecreated
-                && !PermissionUtils.checkIfBatteryOptimizationsDisabled(this)
-                && !mPreferences.didRequestIgnoreBatteryOptimizations()) {
+                && !mPreferences.didRequestIgnoreBatteryOptimizations()
+                && !PermissionUtils.checkIfBatteryOptimizationsDisabled(this)) {
             mPreferences.setRequestedIgnoreBatteryOptimizations(true);
             new AlertDialog.Builder(this)
                 .setTitle(R.string.battery_optimization_dialog_title)
@@ -358,6 +365,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
             addTermuxActivityRootViewGlobalLayoutListener();
 
         registerTermuxActivityBroadcastReceiver();
+        if (pendingService != null) application().whenEnvironmentReady(attachWhenReady);
     }
 
     @Override
@@ -390,6 +398,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (mIsInvalidState) return;
 
         mIsVisible = false;
+        application().cancelWhenReady(attachWhenReady);
 
         if (mTermuxTerminalSessionActivityClient != null)
             mTermuxTerminalSessionActivityClient.onStop();
@@ -411,6 +420,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         if (mIsInvalidState) return;
 
+        pendingService = null;
+        application().cancelWhenReady(attachWhenReady);
         if (mTermuxService != null) {
             // Do not leave service and session clients with references to activity.
             mTermuxService.unsetTermuxTerminalSessionClient();
@@ -446,31 +457,38 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     public void onServiceConnected(ComponentName componentName, IBinder service) {
         Logger.logDebug(LOG_TAG, "onServiceConnected");
 
-        mTermuxService = ((TermuxService.LocalBinder) service).service;
+        pendingService = ((TermuxService.LocalBinder) service).service;
+        if (mIsVisible) application().whenEnvironmentReady(attachWhenReady);
+    }
 
+    private TermuxApplication application() {
+        return (TermuxApplication) getApplication();
+    }
+
+    // Keep the service private until preparation has completed. This also gates the
+    // new-session button and keyboard shortcuts without making the UI thread wait.
+    private void attachPendingService() {
+        if (pendingService == null || pendingService.mWantsToStop || !mIsVisible || isFinishing() || isDestroyed()) return;
+        mTermuxService = pendingService;
+        pendingService = null;
         setTermuxSessionsListView();
 
         final Intent intent = getIntent();
         setIntent(null);
 
         if (mTermuxService.isTermuxSessionsEmpty()) {
-            if (mIsVisible) {
-                TermuxInstaller.setupBootstrapIfNeeded(TermuxActivity.this, () -> {
-                    if (mTermuxService == null) return; // Activity might have been destroyed.
-                    try {
-                        boolean launchFailsafe = false;
-                        if (intent != null && intent.getExtras() != null) {
-                            launchFailsafe = intent.getExtras().getBoolean(TERMUX_ACTIVITY.EXTRA_FAILSAFE_SESSION, false);
-                        }
-                        mTermuxTerminalSessionActivityClient.addNewSession(launchFailsafe, null);
-                    } catch (WindowManager.BadTokenException e) {
-                        // Activity finished - ignore.
+            TermuxInstaller.setupBootstrapIfNeeded(TermuxActivity.this, () -> {
+                if (mTermuxService == null) return; // Activity might have been destroyed.
+                try {
+                    boolean launchFailsafe = false;
+                    if (intent != null && intent.getExtras() != null) {
+                        launchFailsafe = intent.getExtras().getBoolean(TERMUX_ACTIVITY.EXTRA_FAILSAFE_SESSION, false);
                     }
-                });
-            } else {
-                // The service connected while not in foreground - just bail out.
-                finishActivityIfNotFinishing();
-            }
+                    mTermuxTerminalSessionActivityClient.addNewSession(launchFailsafe, null);
+                } catch (WindowManager.BadTokenException e) {
+                    // Activity finished - ignore.
+                }
+            });
         } else {
             // If termux was started from launcher "New session" shortcut and activity is recreated,
             // then the original intent will be re-delivered, resulting in a new session being re-added
@@ -491,6 +509,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     @Override
     public void onServiceDisconnected(ComponentName name) {
         Logger.logDebug(LOG_TAG, "onServiceDisconnected");
+        pendingService = null;
+        application().cancelWhenReady(attachWhenReady);
 
         // Respect being stopped from the {@link TermuxService} notification action.
         finishActivityIfNotFinishing();

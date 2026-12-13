@@ -2,6 +2,8 @@ package com.termux.app;
 
 import android.app.Application;
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 
 import com.termux.BuildConfig;
 import com.termux.shared.errors.Error;
@@ -17,10 +19,31 @@ import com.termux.shared.termux.shell.am.TermuxAmSocketServer;
 import com.termux.shared.termux.shell.TermuxShellManager;
 import com.termux.shared.termux.theme.TermuxThemeUtils;
 
+import java.util.ArrayList;
+
 public class TermuxApplication extends Application {
 
     private static final String LOG_TAG = "TermuxApplication";
 
+    // All callbacks and registration run on the main looper. Null means ready.
+    private ArrayList<Runnable> waitingForEnvironment = new ArrayList<>();
+
+    void whenEnvironmentReady(Runnable action) {
+        if (waitingForEnvironment == null) action.run();
+        else waitingForEnvironment.add(action);
+    }
+
+    void cancelWhenReady(Runnable action) {
+        if (waitingForEnvironment != null) waitingForEnvironment.remove(action);
+    }
+
+    private void environmentReady() {
+        ArrayList<Runnable> waiting = waitingForEnvironment;
+        waitingForEnvironment = null;
+        for (Runnable action : waiting) action.run();
+    }
+
+    @Override
     public void onCreate() {
         super.onCreate();
 
@@ -41,14 +64,30 @@ public class TermuxApplication extends Application {
         TermuxAppSharedProperties properties = TermuxAppSharedProperties.init(context);
 
         // Init app wide shell manager
-        TermuxShellManager shellManager = TermuxShellManager.init(context);
+        TermuxShellManager.init(context);
 
         // Set NightMode.APP_NIGHT_MODE
         TermuxThemeUtils.setAppNightMode(properties.getNightMode());
 
+        // Package metadata, signing digest and termux.env I/O can overlap view inflation.
+        // Publish completion before the installer can replace the prefix or start the first shell.
+        Handler main = new Handler(Looper.getMainLooper());
+        new Thread(() -> {
+            try {
+                prepareEnvironment(context);
+            } catch (RuntimeException e) {
+                // Sessions can still obtain their environment on demand.
+                Logger.logStackTraceWithMessage(LOG_TAG, "Could not prepare shell environment", e);
+            } finally {
+                main.post(this::environmentReady);
+            }
+        }, "TermuxEnvironment").start();
+    }
+
+    private static void prepareEnvironment(Context context) {
         // Check and create termux files directory. If failed to access it like in case of secondary
         // user or external sd card installation, then don't run files directory related code
-        Error error = TermuxFileUtils.isTermuxFilesDirectoryAccessible(this, true, true);
+        Error error = TermuxFileUtils.isTermuxFilesDirectoryAccessible(context, true, true);
         boolean isTermuxFilesDirectoryAccessible = error == null;
         if (isTermuxFilesDirectoryAccessible) {
             Logger.logInfo(LOG_TAG, "Termux files directory is accessible");
@@ -65,12 +104,8 @@ public class TermuxApplication extends Application {
             Logger.logErrorExtended(LOG_TAG, "Termux files directory is not accessible\n" + error);
         }
 
-        // Init TermuxShellEnvironment constants and caches after everything has been setup including termux-am-socket server
-        TermuxShellEnvironment.init(this);
-
-        if (isTermuxFilesDirectoryAccessible) {
-            TermuxShellEnvironment.writeEnvironmentToFile(this);
-        }
+        TermuxShellEnvironment.init(context);
+        if (isTermuxFilesDirectoryAccessible) TermuxShellEnvironment.writeEnvironmentToFile(context);
     }
 
     public static void setLogConfig(Context context) {
@@ -79,7 +114,7 @@ public class TermuxApplication extends Application {
         // Load the log level from shared preferences and set it to the {@link Logger.CURRENT_LOG_LEVEL}
         TermuxAppSharedPreferences preferences = TermuxAppSharedPreferences.build(context);
         if (preferences == null) return;
-        preferences.setLogLevel(null, preferences.getLogLevel());
+        Logger.setLogLevel(null, preferences.getLogLevel());
     }
 
 }

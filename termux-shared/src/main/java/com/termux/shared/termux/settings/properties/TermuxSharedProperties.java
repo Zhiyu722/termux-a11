@@ -25,7 +25,17 @@ public abstract class TermuxSharedProperties {
     protected final Set<String> mPropertiesList;
     protected final SharedPropertiesParser mSharedPropertiesParser;
     protected File mPropertiesFile;
-    protected SharedProperties mSharedProperties;
+    protected volatile SharedProperties mSharedProperties;
+    private long loadedModified, loadedSize;
+
+    /** Reuse the application load when it still describes the active configuration.
+     * An explicit reload (termux-reload-settings) always bypasses this check. */
+    public synchronized void refreshTermuxPropertiesIfChanged() {
+        File file = SharedProperties.getPropertiesFileFromList(mPropertiesFilePaths, LOG_TAG);
+        if (file == null ? mPropertiesFile != null : !file.equals(mPropertiesFile)
+                || file.lastModified() != loadedModified || file.length() != loadedSize)
+            loadTermuxPropertiesFromDisk();
+    }
 
     public static final String LOG_TAG = "TermuxSharedProperties";
 
@@ -47,12 +57,15 @@ public abstract class TermuxSharedProperties {
         // called or a higher priority file may have been created afterward. Otherwise, if no file
         // was found, then default props would keep loading, since mSharedProperties would be null. #2836
         mPropertiesFile = SharedProperties.getPropertiesFileFromList(mPropertiesFilePaths, LOG_TAG);
-        mSharedProperties = null;
-        mSharedProperties = new SharedProperties(mContext, mPropertiesFile, mPropertiesList, mSharedPropertiesParser);
-
-        mSharedProperties.loadPropertiesFromDisk();
-        dumpPropertiesToLog();
-        dumpInternalPropertiesToLog();
+        loadedModified = mPropertiesFile == null ? 0 : mPropertiesFile.lastModified();
+        loadedSize = mPropertiesFile == null ? 0 : mPropertiesFile.length();
+        SharedProperties next = new SharedProperties(mContext, mPropertiesFile, mPropertiesList, mSharedPropertiesParser);
+        next.loadPropertiesFromDisk();
+        mSharedProperties = next;
+        if (Logger.getLogLevel() >= Logger.LOG_LEVEL_VERBOSE) {
+            dumpPropertiesToLog();
+            dumpInternalPropertiesToLog();
+        }
     }
 
 

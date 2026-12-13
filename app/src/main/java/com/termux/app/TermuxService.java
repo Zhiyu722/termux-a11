@@ -104,6 +104,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
     /** If the user has executed the {@link TERMUX_SERVICE#ACTION_STOP_SERVICE} intent. */
     boolean mWantsToStop = false;
+    private boolean destroyed;
 
     private static final String LOG_TAG = "TermuxService";
 
@@ -159,7 +160,10 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
                     break;
                 case TERMUX_SERVICE.ACTION_SERVICE_EXECUTE:
                     Logger.logDebug(LOG_TAG, "ACTION_SERVICE_EXECUTE intent received");
-                    actionServiceExecute(intent);
+                    // External commands must also see the socket state and complete termux.env.
+                    ((TermuxApplication) getApplication()).whenEnvironmentReady(() -> {
+                        if (!destroyed && !mWantsToStop) actionServiceExecute(intent);
+                    });
                     break;
                 default:
                     Logger.logError(LOG_TAG, "Invalid action: \"" + action + "\"");
@@ -175,6 +179,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
     @Override
     public void onDestroy() {
+        destroyed = true;
         Logger.logVerbose(LOG_TAG, "onDestroy");
 
         // A service restart is not an app exit: live shells may still use sockets/files in TMPDIR.
