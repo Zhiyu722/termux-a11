@@ -27,9 +27,12 @@ import com.termux.shared.termux.shell.command.environment.TermuxShellEnvironment
 
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -72,6 +75,75 @@ final class TermuxInstaller {
     private static final String DEFAULT_APT_SOURCES_LIST =
         "# com.zhiyu.termux requires packages built for /data/data/com.zhiyu.termux/files/usr.\n" +
         "# Configure a matching custom repository here; standard Termux mirrors are incompatible.\n";
+
+    /** Repair only known bootstrap scripts; never rewrite user files or native binaries. */
+    private static void repairLegacyBootstrapScripts(Context context) throws Exception {
+        File marker = new File(TERMUX_PREFIX_DIR, "etc/.zhiyu-prefix-repair-v1");
+        if (marker.exists()) return;
+        String oldPrefix = "/data/data/com.termux/files";
+        String newPrefix = TermuxConstants.TERMUX_FILES_DIR_PATH;
+        String[] paths = {
+            "bin/chsh", "bin/dalvikvm", "bin/termux-setup-storage", "bin/pkg",
+            "bin/login", "bin/termux-backup", "bin/termux-info", "bin/termux-fix-shebang",
+            "bin/termux-reset", "bin/termux-exec-ld-preload-lib", "bin/termux-change-repo",
+            "bin/termux-restore", "etc/profile.d/init-termux-properties.sh",
+            "etc/termux-login.sh", "etc/motd.sh"
+        };
+        boolean repaired = new File(TERMUX_PREFIX_DIR, "bin/login.zhiyu-prefix-backup").exists();
+        for (String path : paths) {
+            File file = new File(TERMUX_PREFIX_DIR, path);
+            if (!file.isFile() || file.length() > 1024 * 1024) continue;
+            byte[] original;
+            try (InputStream input = new FileInputStream(file)) {
+                original = readBootstrapText(input);
+            }
+            String text = new String(original, StandardCharsets.UTF_8);
+            if (text.indexOf('\0') >= 0 || !text.contains(oldPrefix)) continue;
+            replaceBootstrapText(file, text.replace(oldPrefix, newPrefix).getBytes(StandardCharsets.UTF_8));
+            repaired = true;
+        }
+        if (repaired) {
+            try (InputStream input = context.getAssets().open("zhiyu-motd.txt")) {
+                replaceBootstrapText(new File(TERMUX_PREFIX_DIR, "etc/motd"), readBootstrapText(input));
+            }
+            File motdScript = new File(TERMUX_PREFIX_DIR, "etc/motd.sh");
+            if (motdScript.isFile()) {
+                replaceBootstrapText(motdScript, ("#!" + TERMUX_PREFIX_DIR_PATH +
+                    "/bin/sh\ncat " + TERMUX_PREFIX_DIR_PATH + "/etc/motd\n").getBytes(StandardCharsets.UTF_8));
+            }
+        }
+        try (FileOutputStream output = new FileOutputStream(marker)) {
+            output.write("1\n".getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    private static byte[] readBootstrapText(InputStream input) throws IOException {
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        int count;
+        while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+        return output.toByteArray();
+    }
+
+    private static void replaceBootstrapText(File file, byte[] data) throws Exception {
+        File backup = new File(file.getPath() + ".zhiyu-prefix-backup");
+        int mode = file.exists() ? Os.stat(file.getPath()).st_mode & 0777 : 0600;
+        if (file.exists() && !backup.exists()) {
+            try (InputStream input = new FileInputStream(file);
+                 FileOutputStream output = new FileOutputStream(backup)) {
+                output.write(readBootstrapText(input));
+                output.getFD().sync();
+            }
+            Os.chmod(backup.getPath(), mode);
+        }
+        File temporary = new File(file.getPath() + ".zhiyu-repair-tmp");
+        try (FileOutputStream output = new FileOutputStream(temporary)) {
+            output.write(data);
+            output.getFD().sync();
+        }
+        Os.chmod(temporary.getPath(), mode);
+        Os.rename(temporary.getPath(), file.getPath());
+    }
 
     /** Performs bootstrap setup if necessary. */
     static void setupBootstrapIfNeeded(final Activity activity, final Runnable whenDone) {
@@ -128,6 +200,13 @@ final class TermuxInstaller {
             if (TermuxFileUtils.isTermuxPrefixDirectoryEmpty()) {
                 Logger.logInfo(LOG_TAG, "The termux prefix directory \"" + TERMUX_PREFIX_DIR_PATH + "\" exists but is empty or only contains specific unimportant files.");
             } else {
+                try {
+                    repairLegacyBootstrapScripts(activity);
+                } catch (Exception e) {
+                    showBootstrapErrorDialog(activity, whenDone,
+                        "Could not repair bootstrap scripts: " + e);
+                    return;
+                }
                 whenDone.run();
                 return;
             }

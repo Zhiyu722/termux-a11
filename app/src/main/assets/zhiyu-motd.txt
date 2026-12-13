@@ -1,0 +1,16 @@
+Welcome to Termux (Zhiyu edition)!
+Coolapk@Zhiyu722
+
+Docs:       https://termux.dev/docs
+Community:  https://termux.dev/community
+Feedback:   https://github.com/Zhiyu722/termux-a11/issues
+
+Working with packages:
+
+ - Search:  pkg search <query>
+ - Install: pkg install <package>
+ - Upgrade: pkg upgrade
+
+This edition uses com.zhiyu.termux. Package operations require
+a repository built for this package name. Official Termux
+repositories use a different installation prefix.

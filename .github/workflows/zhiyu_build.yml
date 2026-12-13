@@ -32,6 +32,8 @@ jobs:
         with:
           path: custom-bootstrap
           key: zhiyu-aarch64-bootstrap-a70dd85-libcurl-v2
+      - name: Prepare private-prefix scripts and welcome message
+        run: python3 scripts/prepare-custom-bootstrap.py
       - uses: actions/upload-artifact@v4
         with:
           name: zhiyu-bootstrap-arm64

@@ -56,8 +56,8 @@ android {
         applicationId "com.zhiyu.termux"
         minSdkVersion project.ext.buildMinSdk
         targetSdkVersion project.ext.buildTargetSdk
-        versionCode 1027
-        versionName "0.119.0-beta.3-a11.4"
+        versionCode 1028
+        versionName "0.119.0-beta.3-a11.5"
 
         if (appVersionName) versionName = appVersionName
         validateVersionName(versionName)
