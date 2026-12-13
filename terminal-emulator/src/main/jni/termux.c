@@ -97,3 +97,25 @@ JNIEXPORT void JNICALL Java_com_termux_terminal_JNI_close(
 
 JNIEXPORT jint JNICALL Java_com_termux_terminal_JNI_wcWidth(
     JNIEnv* UNUSED(env), jclass UNUSED(clazz), jint codepoint) { return zhiyu_wcwidth(codepoint); }
+
+extern long long zhiyu_row_set_char(unsigned short*, size_t, long long*, size_t,
+    size_t, _Bool, int, int, long long);
+JNIEXPORT jlong JNICALL Java_com_termux_terminal_JNI_rowSetChar(
+    JNIEnv* env, jclass UNUSED(clazz), jcharArray text_array, jlongArray styles_array,
+    jint used, jboolean complex, jint column, jint point, jlong style) {
+    if (!text_array || !styles_array || used < 0) return -4;
+    jsize capacity = (*env)->GetArrayLength(env, text_array);
+    jsize columns = (*env)->GetArrayLength(env, styles_array);
+    jchar* text = (*env)->GetPrimitiveArrayCritical(env, text_array, NULL);
+    if (!text) return -4;
+    jlong* styles = (*env)->GetPrimitiveArrayCritical(env, styles_array, NULL);
+    if (!styles) {
+        (*env)->ReleasePrimitiveArrayCritical(env, text_array, text, 0);
+        return -4;
+    }
+    jlong result = zhiyu_row_set_char(text, (size_t)capacity, (long long*)styles,
+        (size_t)columns, (size_t)used, complex != 0, column, point, style);
+    (*env)->ReleasePrimitiveArrayCritical(env, styles_array, styles, 0);
+    (*env)->ReleasePrimitiveArrayCritical(env, text_array, text, 0);
+    return result;
+}

@@ -40,4 +40,7 @@ final class JNI {
 
     public static native int wcWidth(int codePoint);
 
+    public static native long rowSetChar(char[] text, long[] styles, int used,
+        boolean complex, int column, int codePoint, long style);
+
 }
