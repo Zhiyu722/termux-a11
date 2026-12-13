@@ -45,4 +45,34 @@ public class RustUtf8ParityTest extends TestCase {
             assertEquals("point=" + point, reference.events, events);
         }
     }
+    public void testChunkedDecoding() {
+        Utf8Reference reference = new Utf8Reference();
+        Random random = new Random(20261213);
+        byte[] stream = new byte[262144];
+        random.nextBytes(stream);
+        int[] decoded = new int[4097];
+        for (int offset = 0; offset < stream.length;) {
+            int length = Math.min(stream.length - offset, 1 + random.nextInt(4096));
+            long result = JNI.decodeUtf8(state, stream, offset, length, decoded);
+            assertTrue(result >= 0);
+            state = (int) result;
+            events.clear();
+            reference.events.clear();
+            for (int i = 0; i < length; i++) reference.processByte(stream[offset + i]);
+            for (int i = 0; i < (int) (result >>> 32); i++) {
+                int event = decoded[i];
+                if (event == -1) events.add("E65533");
+                else {
+                    int point = event & 0x1fffff;
+                    if ((event & (1 << 21)) != 0) {
+                        int type = Character.getType(point);
+                        if (type == Character.UNASSIGNED || type == Character.SURROGATE) point = 0xfffd;
+                    }
+                    events.add("P" + point);
+                }
+            }
+            assertEquals("offset=" + offset, reference.events, events);
+            offset += length;
+        }
+    }
 }

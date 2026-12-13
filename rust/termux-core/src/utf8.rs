@@ -67,3 +67,27 @@ mod tests {
         assert_eq!(zhiyu_utf8_step(pending,0xad), event(0x4e2d,2));
     }
 }
+
+/// Each input byte can finish at most one new event. A pending sequence from
+/// an earlier chunk may additionally emit a replacement before the first byte.
+/// -1 denotes an explicitly emitted replacement. Bit 21 requests the platform
+/// Unicode category check for a completed multibyte sequence.
+pub fn decode_into(mut state: u32, bytes: &[u8], out: &mut [i32]) -> Option<(u32, usize)> {
+    if out.len() <= bytes.len() { return None; }
+    let mut count = 0;
+    for &byte in bytes {
+        let event = zhiyu_utf8_step(state, byte);
+        state = event as u32;
+        if event & EMIT_REPLACEMENT != 0 {
+            out[count] = -1;
+            count += 1;
+        }
+        let kind = (event >> 53) & 3;
+        if kind != 0 {
+            let point = ((event >> 32) & 0x1fffff) as i32;
+            out[count] = if kind == 2 { point | (1 << 21) } else { point };
+            count += 1;
+        }
+    }
+    Some((state, count))
+}

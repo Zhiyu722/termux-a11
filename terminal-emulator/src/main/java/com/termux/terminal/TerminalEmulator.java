@@ -435,6 +435,7 @@ public final class TerminalEmulator {
     private boolean mAutoScrollDisabled;
 
     private int mUtf8State;
+    private final int[] mDecoded = new int[4096 + 1];
     private int mLastEmittedCodePoint = -1;
 
     public final TerminalColors mColors = new TerminalColors();
@@ -551,24 +552,10 @@ public final class TerminalEmulator {
      * @param mouseButton one of the MOUSE_* constants of this class.
      */
     public void sendMouseEvent(int mouseButton, int column, int row, boolean pressed) {
-        if (column < 1) column = 1;
-        if (column > mColumns) column = mColumns;
-        if (row < 1) row = 1;
-        if (row > mRows) row = mRows;
-
-        if (mouseButton == MOUSE_LEFT_BUTTON_MOVED && !isDecsetInternalBitSet(DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT)) {
-            // Do not send tracking.
-        } else if (isDecsetInternalBitSet(DECSET_BIT_MOUSE_PROTOCOL_SGR)) {
-            mSession.write(String.format("\033[<%d;%d;%d" + (pressed ? 'M' : 'm'), mouseButton, column, row));
-        } else {
-            mouseButton = pressed ? mouseButton : 3; // 3 for release of all buttons.
-            // Clip to screen, and clip to the limits of 8-bit data.
-            boolean out_of_bounds = column > 255 - 32 || row > 255 - 32;
-            if (!out_of_bounds) {
-                byte[] data = {'\033', '[', 'M', (byte) (32 + mouseButton), (byte) (32 + column), (byte) (32 + row)};
-                mSession.write(data, 0, data.length);
-            }
-        }
+        byte[] data = JNI.mouse(mouseButton, column, row, pressed, mColumns, mRows,
+            isDecsetInternalBitSet(DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT),
+            isDecsetInternalBitSet(DECSET_BIT_MOUSE_PROTOCOL_SGR));
+        if (data != null) mSession.write(data, 0, data.length);
     }
 
     public void resize(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
@@ -686,25 +673,30 @@ public final class TerminalEmulator {
      * @param length the number of bytes in the array to process
      */
     public void append(byte[] buffer, int length) {
-        for (int i = 0; i < length; i++)
-            processByte(buffer[i]);
-    }
-
-    private void processByte(byte byteToProcess) {
-        long result = JNI.utf8Step(mUtf8State, byteToProcess);
-        mUtf8State = (int) result;
-        if ((result & (1L << 55)) != 0) emitCodePoint(UNICODE_REPLACEMENT_CHAR);
-        int kind = (int) ((result >>> 53) & 3);
-        if (kind == 0) return;
-        int codePoint = (int) ((result >>> 32) & 0x1fffff);
-        // Android's assigned-character database is retained until Unicode property
-        // tables are migrated; only completed multibyte sequences need this check.
-        if (kind == 2) {
-            int type = Character.getType(codePoint);
-            if (type == Character.UNASSIGNED || type == Character.SURROGATE)
-                codePoint = UNICODE_REPLACEMENT_CHAR;
+        if (length > buffer.length) throw new IndexOutOfBoundsException();
+        for (int offset = 0; offset < length;) {
+            int chunk = Math.min(mDecoded.length - 1, length - offset);
+            long result = JNI.decodeUtf8(mUtf8State, buffer, offset, chunk, mDecoded);
+            if (result < 0) throw new IllegalArgumentException("Invalid terminal input buffer");
+            int count = (int) (result >>> 32);
+            for (int i = 0; i < count; i++) {
+                int point = mDecoded[i];
+                if (point < 0) {
+                    emitCodePoint(UNICODE_REPLACEMENT_CHAR);
+                    continue;
+                }
+                if ((point & (1 << 21)) != 0) {
+                    point &= 0x1fffff;
+                    int type = Character.getType(point);
+                    if (type == Character.UNASSIGNED || type == Character.SURROGATE)
+                        point = UNICODE_REPLACEMENT_CHAR;
+                }
+                processCodePoint(point);
+            }
+            // A reset escape in this chunk must not discard a partial character that followed it.
+            mUtf8State = (int) result;
+            offset += chunk;
         }
-        processCodePoint(codePoint);
     }
 
     public void processCodePoint(int b) {
@@ -3355,16 +3347,8 @@ public final class TerminalEmulator {
 
     /** If DECSET 2004 is set, prefix paste with "\033[200~" and suffix with "\033[201~". */
     public void paste(String text) {
-        // First: Always remove escape key and C1 control characters [0x80,0x9F]:
-        text = text.replaceAll("(\u001B|[\u0080-\u009F])", "");
-        // Second: Replace all newlines (\n) or CRLF (\r\n) with carriage returns (\r).
-        text = text.replaceAll("\r?\n", "\r");
-
-        // Then: Implement bracketed paste mode if enabled:
-        boolean bracketed = isDecsetInternalBitSet(DECSET_BIT_BRACKETED_PASTE_MODE);
-        if (bracketed) mSession.write("\033[200~");
-        mSession.write(text);
-        if (bracketed) mSession.write("\033[201~");
+        byte[] data = JNI.paste(text, isDecsetInternalBitSet(DECSET_BIT_BRACKETED_PASTE_MODE));
+        if (data != null) mSession.write(data, 0, data.length);
     }
 
     /** http://www.vt100.net/docs/vt510-rm/DECSC */

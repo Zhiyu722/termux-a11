@@ -1,6 +1,7 @@
 //! Terminal engine and Android JNI entry points.
 mod csi;
 mod jni;
+mod keys;
 mod pty;
 mod width;
 mod row;

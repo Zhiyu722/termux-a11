@@ -3,7 +3,9 @@
 The Android app uses `termux-core` for PTY creation, terminal sizing, UTF-8
 terminal flags, descriptor ownership and process exit handling. It also handles
 Unicode width, UTF-16 column lookup, interval copying, UTF-8 decoding, cell
-writes, numeric CSI arguments and SGR colors and effects. The renderer owns
+writes, numeric CSI arguments, SGR colors and effects, key and termcap
+translation, mouse input, clipboard framing and keyboard input encoding.
+The UTF-8 decoder accepts up to 4096 bytes per call. The renderer owns
 its arrays. Rust borrows them during calls. Cargo builds libtermux.so directly
 for Linux tests and Android ARM64, including the JNI entry points. Process
 arguments, paths and environment values are converted from Java UTF-16 to

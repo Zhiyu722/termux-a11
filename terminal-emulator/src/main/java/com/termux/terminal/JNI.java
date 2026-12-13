@@ -38,6 +38,19 @@ final class JNI {
     /** Close a file descriptor through the close(2) system call. */
     public static native void close(int fileDescriptor);
 
+    static native String keyCode(int keyCode, int mode, boolean cursor, boolean keypad);
+
+    static native String termcap(String name, boolean cursor, boolean keypad);
+
+    static native byte[] mouse(int button, int column, int row, boolean pressed, int columns,
+        int rows, boolean motion, boolean sgr);
+
+    static native byte[] paste(String input, boolean bracketed);
+
+    static native int encodeInput(boolean escape, int point, byte[] output);
+
+    static native long decodeUtf8(int state, byte[] input, int offset, int count, int[] output);
+
     public static native long utf8Step(int state, byte input);
 
     static native long csiPush(int[] args, int index, int sub, int input);

@@ -240,3 +240,99 @@ pub unsafe extern "system" fn Java_com_termux_terminal_JNI_sgr(
     (jni.SetIntArrayRegion.unwrap())(env, colors, 0, 4, state.as_ptr());
     warning
 }
+
+impl Env {
+    unsafe fn new_string(self, text: &str) -> jstring {
+        // NewStringUTF would truncate Ctrl+Space (a literal NUL).
+        let units: Vec<u16> = text.encode_utf16().collect();
+        ((**self.0).NewString.unwrap())(self.0, units.as_ptr(), units.len() as jint)
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_termux_terminal_JNI_keyCode(
+    env: *mut JNIEnv, _: jclass, code: jint, mode: jint, cursor: jboolean, keypad: jboolean,
+) -> jstring {
+    let Some(sequence) = crate::keys::key(code, mode as u32, cursor != 0, keypad != 0) else {
+        return null_mut();
+    };
+    Env(env).new_string(&sequence)
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_termux_terminal_JNI_termcap(
+    env: *mut JNIEnv, _: jclass, cap: jstring, cursor: jboolean, keypad: jboolean,
+) -> jstring {
+    let e = Env(env);
+    let Some(name) = e.string(cap) else { return null_mut(); };
+    let Some(sequence) = crate::keys::termcap(&name, cursor != 0, keypad != 0) else {
+        return null_mut();
+    };
+    e.new_string(&sequence)
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_termux_terminal_JNI_encodeInput(
+    env: *mut JNIEnv, _: jclass, escape: jboolean, point: jint, output: jbyteArray,
+) -> jint {
+    let Some(ch) = char::from_u32(point as u32) else { return -1; };
+    let mut bytes = [0x1b; 5];
+    let offset = usize::from(escape != 0);
+    let len = offset + ch.encode_utf8(&mut bytes[offset..]).len();
+    if Env(env).len(output) < len { return -1; }
+    ((**env).SetByteArrayRegion.unwrap())(env, output, 0, len as jint, bytes.as_ptr().cast());
+    len as jint
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_termux_terminal_JNI_decodeUtf8(
+    env: *mut JNIEnv, _: jclass, state: jint, input: jbyteArray, offset: jint,
+    count: jint, output: jintArray,
+) -> jlong {
+    let e = Env(env);
+    let out_len = e.len(output);
+    if offset < 0 || !(1..=4096).contains(&count) || e.len(input) < offset as usize + count as usize
+        || out_len <= count as usize { return -1; }
+    let Some(source) = e.pin(input, JNI_ABORT) else { return -1; };
+    let Some(target) = e.pin(output, 0) else { return -1; };
+    let bytes = std::slice::from_raw_parts(source.data.cast::<u8>().add(offset as usize), count as usize);
+    let events = std::slice::from_raw_parts_mut(target.data.cast::<i32>(), out_len);
+    match utf8::decode_into(state as u32, bytes, events) {
+        Some((next, len)) => ((len as i64) << 32) | next as i64,
+        None => -1,
+    }
+}
+
+impl Env {
+    unsafe fn byte_array(self, bytes: &[u8]) -> jbyteArray {
+        if bytes.is_empty() { return null_mut(); }
+        let Ok(length) = jint::try_from(bytes.len()) else {
+            self.throw(c"Input is too long");
+            return null_mut();
+        };
+        let array = ((**self.0).NewByteArray.unwrap())(self.0, length);
+        if !array.is_null() {
+            ((**self.0).SetByteArrayRegion.unwrap())(self.0, array, 0, length, bytes.as_ptr().cast());
+        }
+        array
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_termux_terminal_JNI_paste(
+    env: *mut JNIEnv, _: jclass, input: jstring, bracketed: jboolean,
+) -> jbyteArray {
+    let e = Env(env);
+    let Some(text) = e.string(input) else { return null_mut(); };
+    e.byte_array(&crate::keys::paste(&text, bracketed != 0))
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_termux_terminal_JNI_mouse(
+    env: *mut JNIEnv, _: jclass, button: jint, column: jint, row: jint, pressed: jboolean,
+    columns: jint, rows: jint, motion: jboolean, sgr: jboolean,
+) -> jbyteArray {
+    let Some(bytes) = crate::keys::mouse(button, column, row, pressed != 0, columns, rows,
+        motion != 0, sgr != 0) else { return null_mut(); };
+    Env(env).byte_array(&bytes)
+}
