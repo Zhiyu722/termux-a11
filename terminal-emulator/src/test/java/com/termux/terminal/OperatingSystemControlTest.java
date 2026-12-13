@@ -1,7 +1,5 @@
 package com.termux.terminal;
 
-import android.util.Base64;
-
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -137,9 +135,12 @@ public class OperatingSystemControlTest extends TerminalTestCase {
 		assertIndexColorsMatch(TerminalColors.COLOR_SCHEME.mDefaultColors);
 	}
 
-	public void disabledTestSetClipboard() {
-		// Cannot run this as a unit test since Base64 is a android.util class.
-		enterString("\033]52;c;" + Base64.encodeToString("Hello, world".getBytes(), 0) + "\007");
+	public void testSetClipboard() {
+		withTerminalSized(4, 4);
+		// Base64 for UTF-8 "Hello, world" keeps this JVM test independent of Android APIs.
+		enterString("\033]52;c;SGVsbG8sIHdvcmxk\007");
+		assertEquals(1, mOutput.clipboardPuts.size());
+		assertEquals("Hello, world", mOutput.clipboardPuts.get(0));
 	}
 
 	public void testResettingTerminalResetsColor() throws Exception {

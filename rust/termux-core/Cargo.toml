@@ -9,6 +9,7 @@ name = "termux"
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
+base64 = "=0.22.1"
 jni-sys = "=0.3.0"
 libc = "=0.2.177"
 

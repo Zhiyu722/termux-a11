@@ -29,13 +29,6 @@ public final class TerminalBuffer implements AutoCloseable {
     int mTotalRows;
     int mScreenRows, mColumns;
 
-    /**
-     * The {@link TerminalSixel} if a sixel command is being processed, from which the final
-     * {@link TerminalBitmap} is created.
-     */
-    private TerminalSixel mTerminalSixel;
-
-
     /** The map for bitmap number to the {@link TerminalBitmap} loaded in the terminal. */
     private final HashMap<Integer, TerminalBitmap> mTerminalBitmaps;
 
@@ -163,12 +156,17 @@ public final class TerminalBuffer implements AutoCloseable {
     public synchronized void resize(int columns, int rows, int total, int[] cursor, long style, boolean alt) {
         long position = JNI.screenResize(handle, columns, rows, total, cursor[0], cursor[1], style, alt);
         if (position < 0) throw new IllegalArgumentException("Invalid terminal size");
-        mColumns = columns;
-        mScreenRows = rows;
-        mTotalRows = alt ? rows : Math.max(total, rows);
-        snapshots = new TerminalRow[rows];
+        syncSize(columns, rows, alt ? rows : Math.max(total, rows));
         cursor[0] = (int) position;
         cursor[1] = (int) (position >>> 32);
+    }
+
+    /** Mirror a resize already performed in the native VT engine. */
+    synchronized void syncSize(int columns, int rows, int limit) {
+        if (columns != mColumns || rows != mScreenRows) snapshots = new TerminalRow[rows];
+        mColumns = columns;
+        mScreenRows = rows;
+        mTotalRows = limit;
     }
 
     public void scrollDownOneLine(int top, int bottom, long style) {
@@ -207,7 +205,6 @@ public final class TerminalBuffer implements AutoCloseable {
     @Override public synchronized void close() {
         resource.close();
         clearTerminalBitmaps();
-        sixelClear();
     }
 
     public synchronized TerminalBitmap getTerminalBitmap(long style) {
@@ -241,80 +238,33 @@ public final class TerminalBuffer implements AutoCloseable {
     }
 
 
-    public synchronized void sixelStart(int width, int height) {
-        mTerminalSixel = TerminalSixel.build(getClient(), width, height);
-    }
-
-    public synchronized int sixelEnd(int x, int y, int cellW, int cellH) {
-        if (mTerminalSixel == null) return 0;
-
+    /** Rust has already cropped and rasterized the SIXEL data. Pad to full cells once. */
+    synchronized int addSixel(int[] pixels, int width, int height, int x, int y, int cellW, int cellH) {
+        if (pixels == null || cellW <= 0 || cellH <= 0 || width <= 0 || height <= 0
+            || (long) width * height != pixels.length) return 0;
         int bitmapNum = getFreeTerminalBitmapNum();
-        if (bitmapNum < TERMINAL_BITMAP__NUM_START) {
-            Logger.logError(mClient, LOG_TAG, "Cannot create more than " + TERMINAL_BITMAP__NUM_END + " bitmaps");
+        if (bitmapNum < TERMINAL_BITMAP__NUM_START) return 0;
+        long paddedWidth = (long) Math.min(mColumns - x, (width - 1) / cellW + 1) * cellW;
+        long paddedHeight = ((long) (height - 1) / cellH + 1) * cellH;
+        // Android bitmaps have a per-axis limit independent of their memory-size limit.
+        if (paddedWidth <= 0 || paddedHeight <= 0 || paddedWidth > 32766 || paddedHeight > 32766
+            || paddedWidth * paddedHeight > TerminalBitmap.MAX_BITMAP_SIZE / 4) return 0;
+        int bitmapWidth = (int) paddedWidth;
+        int bitmapHeight = (int) paddedHeight;
+        Bitmap bitmap;
+        try {
+            bitmap = Bitmap.createBitmap(bitmapWidth, bitmapHeight, Bitmap.Config.ARGB_8888);
+            bitmap.setPixels(pixels, 0, width, 0, 0, Math.min(width, bitmapWidth), height);
+        } catch (RuntimeException e) {
+            Logger.logWarn(mClient, LOG_TAG, "Ignoring invalid SIXEL bitmap: " + e.getMessage());
             return 0;
         }
-
-        TerminalBitmap terminalBitmap = TerminalBitmap.build(this, bitmapNum, mTerminalSixel, x, y, cellW, cellH);
-        mTerminalSixel = null;
-        if (terminalBitmap == null || terminalBitmap.getBitmap() == null) {
-            return 0;
-        }
-        mTerminalBitmaps.put(bitmapNum, terminalBitmap);
-
+        TerminalBitmap entry = TerminalBitmap.build(this, bitmapNum, bitmap, x, y, cellW, cellH);
+        if (entry == null) return 0;
+        mTerminalBitmaps.put(bitmapNum, entry);
         doTerminalBitmapsGC(30000);
-        return terminalBitmap.mScrollLines;
+        return entry.mScrollLines;
     }
-
-    /** Clears the {@link #mTerminalSixel} by setting it to `null`. */
-    public synchronized void sixelClear() {
-        mTerminalSixel = null;
-    }
-
-    /**
-     * Clears the {@link #mTerminalSixel} by setting it to `null` and logs error.
-     * Call this on error if further sixel commands/data should be parsed to prevent them from
-     * printing on terminal, but sixel rendering should be ignored.
-     */
-    public synchronized void sixelIgnore() {
-        Logger.logError(mClient, LOG_TAG, "Ignoring sixel rendering");
-        mTerminalSixel = null;
-    }
-
-    public synchronized boolean sixelReadData(int codePoint, int repeat) {
-        //  If an error occurred during processing (like OOM), then remaining sixel command is
-        //  completely read, but is ignored.
-        if (mTerminalSixel != null) {
-            if (!mTerminalSixel.readData(codePoint, repeat)) {
-                sixelIgnore();
-                return false;
-            }
-        }
-        return true;
-    }
-
-    public synchronized boolean sixelResize(int sixelWidth, int sixelHeight) {
-        //  If an error occurred during processing (like OOM), then remaining sixel command is
-        //  completely read, but is ignored.
-        if (mTerminalSixel != null) {
-            if (!mTerminalSixel.resize(sixelWidth, sixelHeight)) {
-                sixelIgnore();
-                return false;
-            }
-        }
-        return true;
-    }
-
-    public synchronized void sixelSetColor(int color) {
-        if (mTerminalSixel != null)
-            mTerminalSixel.setColor(color);
-    }
-
-    public synchronized void sixelSetRGBColor(int color, int r, int g, int b) {
-        if (mTerminalSixel != null)
-            mTerminalSixel.setRGBColor(color, r, g, b);
-    }
-
-
 
     private synchronized int getFreeTerminalBitmapNum() {
         int bitmapNum = TERMINAL_BITMAP__NUM_START;

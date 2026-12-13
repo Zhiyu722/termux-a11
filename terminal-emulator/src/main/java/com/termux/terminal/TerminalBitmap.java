@@ -157,32 +157,6 @@ public class TerminalBitmap {
 
 
 
-    /** Build a {@link TerminalBitmap} from a {@link TerminalSixel}. */
-    public static TerminalBitmap build(TerminalBuffer terminalBuffer, int bitmapNum, TerminalSixel terminalSixel,
-                                       int x, int y, int cellWidth, int cellHeight) {
-        try {
-            Bitmap bitmap = terminalSixel.getBitmap();
-            bitmap = resizeBitmapConstrained(LOG_TAG, "sixel", terminalBuffer.getClient(), bitmap,
-                terminalSixel.getWidth(), terminalSixel.getHeight(), cellWidth, cellHeight,
-                terminalBuffer.mColumns - x);
-            if (bitmap == null) {
-                Logger.logError(terminalBuffer.getClient(), LOG_TAG,
-                    "Create terminal bitmap " + bitmapNum + " from terminal sixel failed");
-                return null;
-            }
-
-            return buildOrThrow(terminalBuffer, bitmapNum, bitmap,
-                x, y, cellWidth, cellHeight);
-        } catch (Throwable t) {
-            if (t instanceof OutOfMemoryError) System.gc();
-            Logger.logError(terminalBuffer.getClient(), LOG_TAG,
-                "Create terminal bitmap " + bitmapNum + " from terminal sixel failed: " + t.getMessage());
-            return null;
-        }
-    }
-
-
-    /** Build a {@link TerminalBitmap} from an image `byte[]`. */
     public static TerminalBitmap build(TerminalBuffer terminalBuffer, int bitmapNum, byte[] image,
                                        int x, int y, int cellWidth, int cellHeight,
                                        int width, int height, boolean shouldPreserveAspectRatio) {
@@ -216,6 +190,7 @@ public class TerminalBitmap {
 
                 imageHeight = options.outHeight;
                 imageWidth = options.outWidth;
+                if (imageHeight <= 0 || imageWidth <= 0) return null;
                 if (shouldPreserveAspectRatio) {
                     double wFactor = 9999.0;
                     double hFactor = 9999.0;
@@ -237,8 +212,9 @@ public class TerminalBitmap {
                     }
                 }
 
+                if (newWidth <= 0 || newHeight <= 0 || (long) newWidth * newHeight > MAX_BITMAP_SIZE / 4) return null;
                 int scaleFactor = 1;
-                while (imageHeight >= 2 * newHeight * scaleFactor && imageWidth >= 2 * newWidth * scaleFactor) {
+                while (imageHeight >= 2L * newHeight * scaleFactor && imageWidth >= 2L * newWidth * scaleFactor) {
                     scaleFactor = scaleFactor * 2;
                 }
 

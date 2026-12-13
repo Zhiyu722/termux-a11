@@ -45,7 +45,7 @@ def instrument(root):
         raise RuntimeError('Could not locate the terminal rendering probe points')
     source = source.replace(draw, '    private boolean startupFrameDrawn;\n' + draw)
     view.write_text(source.replace(render, render + '''
-            if (!startupFrameDrawn && mEmulator.getSelectedText(0, 0, 7, 0).startsWith("ZH_OK")) {
+            if (!startupFrameDrawn && mEmulator.getSelectedText(0, mTopRow, mEmulator.mColumns, mTopRow + mEmulator.mRows).toString().contains("ZH_OK")) {
                 startupFrameDrawn = true;
                 long took = android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime();
                 android.util.Log.i("StartupProbe", "shell-draw=" + took);

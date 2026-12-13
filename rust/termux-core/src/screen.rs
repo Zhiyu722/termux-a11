@@ -325,7 +325,8 @@ impl Screen {
             }
         }
         *self = next;
-        position.unwrap_or((0, 0))
+        let (x, y) = position.unwrap_or((0, 0));
+        (x.min(cols - 1), y.min(rows - 1))
     }
 
     fn advance(&mut self, row: &mut usize, cursor: &mut Option<(usize, usize)>, style: i64) {

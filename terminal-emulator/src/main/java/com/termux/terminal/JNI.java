@@ -53,9 +53,15 @@ final class JNI {
 
     public static native long utf8Step(int state, byte input);
 
-    static native long csiPush(int[] args, int index, int sub, int input);
-
-    static native int sgr(int[] args, int count, int sub, int[] colors);
+    static native long engineNew(long main, long alt, int cellWidth, int cellHeight);
+    static native void engineDrop(long id);
+    static native boolean engineResize(long id, int cols, int rows, int cellWidth, int cellHeight);
+    static native void engineReset(long id);
+    static native void engineDec(long id, boolean enabled, int mode);
+    static native void engineImage(long id, int lines, int newColumn);
+    static native int engineProcess(long id, int[] input, int offset, int count, int[] snapshot);
+    static native Object engineEvent(long id, int[] meta, int[] palette, int[] defaults);
+    static native int parseColor(String spec);
 
     static native long screenNew(int columns, int rows, int limit);
     static native void screenDrop(long id);

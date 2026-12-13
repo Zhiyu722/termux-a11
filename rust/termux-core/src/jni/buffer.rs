@@ -21,7 +21,7 @@ fn access<T>(id: i64, default: T, f: impl FnOnce(&mut Screen) -> T) -> T {
     f(&mut screen)
 }
 
-fn dimensions(cols: i32, rows: i32, limit: i32) -> bool {
+pub(super) fn dimensions(cols: i32, rows: i32, limit: i32) -> bool {
     cols > 0 && rows > 0 && limit > 0 && limit <= 100_000 && rows <= 100_000
         && cols <= 65535 && i64::from(rows) * i64::from(cols) <= 16_777_216
 }

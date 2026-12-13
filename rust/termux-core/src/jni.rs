@@ -1,8 +1,9 @@
 //! JNI boundary for the terminal. Array lengths and identity are checked before
 //! entering a critical region. Guards release pins on every return path.
-use crate::{csi, pty, row, utf8, width};
+use crate::{pty, row, utf8, width};
 use jni_sys::*;
 mod buffer;
+mod engine;
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::ptr::{null, null_mut};
 
@@ -200,46 +201,6 @@ pub unsafe extern "system" fn Java_com_termux_terminal_JNI_rowCopy(
     row::zhiyu_row_copy(chars.data.cast(), capacity, cells.data.cast(), columns, used as usize,
         complex != 0, input.data.cast(), size, source_used as usize, source_columns as usize,
         src_ptr, source_complex != 0, from, to, destination)
-}
-
-/// Bits 0..31 hold the subparameter mask, bits 32..36 the active slot.
-/// Higher bits mark a full parameter list. Unknown tokens return -1.
-#[no_mangle]
-pub unsafe extern "system" fn Java_com_termux_terminal_JNI_csiPush(
-    env: *mut JNIEnv, _: jclass, args: jintArray, index: jint, sub: jint, input: jint,
-) -> jlong {
-    let e = Env(env);
-    if e.len(args) != csi::MAX_ARGS { return -1; }
-    let Some(pin) = e.pin(args, 0) else { return -1; };
-    let values = std::slice::from_raw_parts_mut(pin.data.cast::<i32>(), csi::MAX_ARGS);
-    let (mut slot, mut mask) = (index as usize, sub as u32);
-    let status = match csi::push(values, &mut slot, &mut mask, input) {
-        csi::Parse::Accepted => 0,
-        csi::Parse::Full => 1i64 << 37,
-        csi::Parse::Unknown => return -1,
-    };
-    status | ((slot as i64) << 32) | mask as i64
-}
-
-#[no_mangle]
-pub unsafe extern "system" fn Java_com_termux_terminal_JNI_sgr(
-    env: *mut JNIEnv, _: jclass, args: jintArray, count: jint, sub: jint, colors: jintArray,
-) -> jint {
-    let e = Env(env);
-    if !(1..=csi::MAX_ARGS as i32).contains(&count) || e.len(args) < count as usize
-        || e.len(colors) < 4 || e.same(args, colors) { return e.throw(c"Invalid SGR arrays"); }
-    let jni = &**env;
-    let mut params = [0; csi::MAX_ARGS];
-    let mut state = [0; 4];
-    (jni.GetIntArrayRegion.unwrap())(env, args, 0, count, params.as_mut_ptr());
-    (jni.GetIntArrayRegion.unwrap())(env, colors, 0, 4, state.as_mut_ptr());
-    let mut rendition = csi::Rendition {
-        foreground: state[0], background: state[1], underline: state[2], effect: state[3],
-    };
-    let warning = rendition.apply(&params[..count as usize], sub as u32);
-    state = [rendition.foreground, rendition.background, rendition.underline, rendition.effect];
-    (jni.SetIntArrayRegion.unwrap())(env, colors, 0, 4, state.as_ptr());
-    warning
 }
 
 impl Env {
