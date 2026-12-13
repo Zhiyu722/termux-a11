@@ -36,7 +36,7 @@ public final class TerminalRow {
 
     /** The source interval is exclusive at sourceX2, including for overlapping copies. */
     public void copyInterval(TerminalRow line, int sourceX1, int sourceX2, int destinationX) {
-        char[] source = this == line ? Arrays.copyOf(line.mText, line.mSpaceUsed) : line.mText;
+        char[] source = this == line ? Arrays.copyOf(line.mText, line.mText.length) : line.mText;
         // Reserve before pinning. Copying may add source glyphs, combining marks and
         // spaces where a wide glyph crosses either edge of the destination interval.
         int required = Math.addExact(mSpaceUsed, Math.addExact(line.mSpaceUsed,

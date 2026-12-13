@@ -57,6 +57,7 @@ tasks.withType(Test) {
     systemProperty 'java.library.path', rootProject.file('rust/host').absolutePath
     testLogging {
         events "started", "passed", "skipped", "failed"
+        exceptionFormat "full"
     }
 }
 
