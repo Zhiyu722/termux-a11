@@ -8,7 +8,12 @@ s=p.read_text().replace('TERMUX_APP__PACKAGE_NAME="com.termux"', 'TERMUX_APP__PA
 p.write_text(s)
 p=Path('scripts/build-bootstraps.sh')
 s=p.read_text().replace('add_termux_bootstrap_second_stage_files "$package_arch"', 'add_termux_bootstrap_second_stage_files "$TERMUX_ARCH"')
-p.write_text(s)
+# The restricted builder profile only permits writes under output/.
+old='mv -f "${BOOTSTRAP_TMPDIR}/bootstrap-${1}.zip" "$TERMUX_PACKAGES_DIRECTORY/"'
+new='mv -f "${BOOTSTRAP_TMPDIR}/bootstrap-${1}.zip" "$TERMUX_BUILT_DEBS_DIRECTORY/" || return $?'
+if s.count(old) != 1:
+    raise SystemExit('Expected bootstrap archive output command was not found')
+p.write_text(s.replace(old, new))
 p=Path('packages/nano/build.sh')
 s=p.read_text()
 old='https://nano-editor.org/dist/latest/nano-$TERMUX_PKG_VERSION.tar.xz'
@@ -25,10 +30,8 @@ if needle not in s:
     raise SystemExit('Expected termux-am post-source hook was not found')
 p.write_text(s.replace(needle, needle + addition, 1))
 PATCH
-# The builder container can have a different UID than the GitHub runner.
-chmod a+w .
 ./scripts/run-docker.sh ./scripts/build-bootstraps.sh --architectures aarch64
 mkdir -p ../custom-bootstrap
-cp bootstrap-aarch64.zip ../custom-bootstrap/
+cp output/bootstrap-aarch64.zip ../custom-bootstrap/
 printf '%s\n' com.zhiyu.termux > ../custom-bootstrap/package-name.txt
 (cd ../custom-bootstrap; sha256sum bootstrap-aarch64.zip > SHA256SUMS)
