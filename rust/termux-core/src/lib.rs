@@ -1,5 +1,6 @@
 //! Rust terminal process core with a stable C ABI for the Android JNI adapter.
 mod pty;
+mod width;
 
 /// Interpret a Linux waitpid status using the existing Termux convention:
 /// normal exit codes are positive, terminating signals are negative.

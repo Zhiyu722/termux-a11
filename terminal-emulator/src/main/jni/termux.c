@@ -8,6 +8,7 @@ extern void zhiyu_set_pty_window_size(int, int, int, int, int);
 extern void zhiyu_set_pty_utf8(int);
 extern int zhiyu_wait_for(int);
 extern void zhiyu_close(int);
+extern int zhiyu_wcwidth(int);
 
 #define UNUSED(x) x __attribute__((__unused__))
 
@@ -93,3 +94,6 @@ JNIEXPORT jint JNICALL Java_com_termux_terminal_JNI_waitFor(
 
 JNIEXPORT void JNICALL Java_com_termux_terminal_JNI_close(
     JNIEnv* UNUSED(env), jclass UNUSED(clazz), jint fd) { zhiyu_close(fd); }
+
+JNIEXPORT jint JNICALL Java_com_termux_terminal_JNI_wcWidth(
+    JNIEnv* UNUSED(env), jclass UNUSED(clazz), jint codepoint) { return zhiyu_wcwidth(codepoint); }

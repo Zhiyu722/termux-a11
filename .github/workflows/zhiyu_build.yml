@@ -63,6 +63,8 @@ jobs:
           cargo build --locked --manifest-path rust/termux-core/Cargo.toml
           cc -Wall -Wextra -Werror -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" terminal-emulator/src/test/native/wait-for-test.c rust/termux-core/target/debug/libzhiyu_termux_core.a -ldl -lpthread -lm -o /tmp/termux-wait-test
           /tmp/termux-wait-test
+          mkdir -p rust/host
+          cc -shared -fPIC -Wall -Wextra -Werror -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" terminal-emulator/src/main/jni/termux.c rust/termux-core/target/debug/libzhiyu_termux_core.a -ldl -lpthread -lm -o rust/host/libtermux.so
       - name: Build Rust process core for Android ARM64
         run: bash scripts/build-rust-core.sh
       - name: Compile and test
