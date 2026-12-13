@@ -40,6 +40,12 @@ final class JNI {
 
     public static native int wcWidth(int codePoint);
 
+    public static native long rowCopy(char[] text, long[] styles, int used, boolean complex,
+        char[] source, int sourceUsed, int sourceColumns, long[] sourceStyles,
+        boolean sourceComplex, int from, int to, int destination);
+
+    public static native int rowLookup(char[] text, int used, int columns, int column, boolean wide);
+
     public static native long rowSetChar(char[] text, long[] styles, int used,
         boolean complex, int column, int codePoint, long style);
 

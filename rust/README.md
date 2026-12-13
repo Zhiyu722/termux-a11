@@ -1,7 +1,7 @@
 # Rust migration
 
 The Android app uses `termux-core` for PTY creation, terminal sizing, UTF-8
-terminal flags, descriptor ownership and process exit handling. Unicode width tables and UTF-16 cell writes also
+terminal flags, descriptor ownership and process exit handling. Unicode width tables, UTF-16 column lookup, interval copying and cell writes also
 run in Rust. Java retains the renderer-facing arrays; Rust borrows them only
 for the duration of each write. The C file in
 `terminal-emulator/src/main/jni` marshals Java arguments and calls its C ABI.
@@ -15,7 +15,7 @@ ongoing; this is not a complete rewrite of Termux.
 GitHub Actions tests the process core on Linux (including a real PTY shell),
 cross-compiles it for Android ARM64, then runs existing emulator tests and
 builds the APK. JNI parity tests compare all Unicode codepoints and randomized
-row writes against the original Java implementations kept only in test sources. Rust dependencies and intermediate builds are cached.
+row writes and overlapping copies against the original Java implementations kept only in test sources. Rust dependencies and intermediate builds are cached.
 
 Build order on a configured Linux CI runner:
 
@@ -30,3 +30,10 @@ Retained behavior includes PATH executable lookup, explicit environment,
 working directory, controlling terminal, UTF-8, disabled software flow control,
 cell dimensions and negative terminating-signal exit codes. Test results on
 Linux and successful Android linkage do not replace device validation.
+
+After the complete Rust rewrite and final verification, delete the temporary
+Rust migration test workflow runs as requested by the owner. Keep their logs
+until then for debugging. Do not delete releases, source commits, workflows or
+build caches as part of that cleanup. The migration test runs start at
+49063693906 (first Rust core integration); select migration runs explicitly,
+not all repository workflow history.

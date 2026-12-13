@@ -119,3 +119,54 @@ JNIEXPORT jlong JNICALL Java_com_termux_terminal_JNI_rowSetChar(
     (*env)->ReleasePrimitiveArrayCritical(env, text_array, text, 0);
     return result;
 }
+
+extern int zhiyu_row_lookup(const unsigned short*, size_t, size_t, size_t, int, _Bool);
+JNIEXPORT jint JNICALL Java_com_termux_terminal_JNI_rowLookup(
+    JNIEnv* env, jclass UNUSED(clazz), jcharArray array, jint used, jint columns,
+    jint column, jboolean wide) {
+    if (!array || used < 0 || columns < 0) return -1;
+    jsize capacity = (*env)->GetArrayLength(env, array);
+    const jchar* text = (*env)->GetPrimitiveArrayCritical(env, array, NULL);
+    if (!text) return -4;
+    jint result = zhiyu_row_lookup(text, (size_t)capacity, (size_t)used,
+        (size_t)columns, column, wide != 0);
+    (*env)->ReleasePrimitiveArrayCritical(env, array, (void*)text, JNI_ABORT);
+    return result;
+}
+
+extern long long zhiyu_row_copy(unsigned short*, size_t, long long*, size_t,
+    size_t, _Bool, const unsigned short*, size_t, size_t, size_t,
+    const long long*, _Bool, int, int, int);
+JNIEXPORT jlong JNICALL Java_com_termux_terminal_JNI_rowCopy(
+    JNIEnv* env, jclass UNUSED(clazz), jcharArray text_array, jlongArray styles_array,
+    jint used, jboolean complex, jcharArray source_array, jint source_used,
+    jint source_columns, jlongArray source_styles_array, jboolean source_complex,
+    jint from, jint to, jint destination) {
+    if (!text_array || !styles_array || !source_array || used < 0 || source_used < 0
+        || source_columns < 0 || (*env)->IsSameObject(env, text_array, source_array)
+        || (source_styles_array && (*env)->IsSameObject(env, styles_array, source_styles_array))) return -1;
+    jsize capacity = (*env)->GetArrayLength(env, text_array);
+    jsize columns = (*env)->GetArrayLength(env, styles_array);
+    jsize source_capacity = (*env)->GetArrayLength(env, source_array);
+    if (source_styles_array && (*env)->GetArrayLength(env, source_styles_array) != source_columns) return -1;
+    jlong result = -4;
+    jchar* text = (*env)->GetPrimitiveArrayCritical(env, text_array, NULL);
+    if (!text) return result;
+    jlong* styles = (*env)->GetPrimitiveArrayCritical(env, styles_array, NULL);
+    if (!styles) goto release_text;
+    jchar* source = (*env)->GetPrimitiveArrayCritical(env, source_array, NULL);
+    if (!source) goto release_styles;
+    jlong* source_styles = source_styles_array ? (*env)->GetPrimitiveArrayCritical(env, source_styles_array, NULL) : NULL;
+    if (!source_styles_array || source_styles) {
+        result = zhiyu_row_copy(text, capacity, (long long*)styles, columns, used,
+            complex != 0, source, source_capacity, source_used, source_columns,
+            (const long long*)source_styles, source_complex != 0, from, to, destination);
+    }
+    if (source_styles) (*env)->ReleasePrimitiveArrayCritical(env, source_styles_array, source_styles, JNI_ABORT);
+    (*env)->ReleasePrimitiveArrayCritical(env, source_array, source, JNI_ABORT);
+release_styles:
+    (*env)->ReleasePrimitiveArrayCritical(env, styles_array, styles, 0);
+release_text:
+    (*env)->ReleasePrimitiveArrayCritical(env, text_array, text, 0);
+    return result;
+}

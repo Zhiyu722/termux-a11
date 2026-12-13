@@ -8,51 +8,57 @@ struct Row<'a> {
     used: usize,
     complex: bool,
 }
-impl Row<'_> {
-    fn point(&self, index: usize) -> Result<(i32, usize), i64> {
-        let first = *self.text.get(index).ok_or(-4i64)?;
-        if (0xd800..=0xdbff).contains(&first) {
-            let second = *self.text.get(index + 1).ok_or(-4i64)?;
-            Ok((((first as i32 - 0xd800) << 10) + second as i32 - 0xdc00 + 0x10000, 2))
-        } else { Ok((first as i32, 1)) }
-    }
-    fn start(&self, column: usize) -> Result<usize, i64> {
-        if column == self.styles.len() { return Ok(self.used); }
-        let (mut index, mut current) = (0, 0);
-        while index < self.used {
-            let (point, length) = self.point(index)?;
-            let w = width(point);
-            let mut next = index + length;
-            if w > 0 {
-                current += w as usize;
-                if current == column {
-                    while next < self.used {
-                        let (p, n) = self.point(next)?;
-                        if width(p) > 0 { break; }
-                        next += n;
-                    }
-                    return Ok(next);
+fn point(text: &[u16], index: usize) -> Result<(i32, usize), i64> {
+    let first = *text.get(index).ok_or(-4i64)?;
+    if (0xd800..=0xdbff).contains(&first) {
+        let second = *text.get(index + 1).ok_or(-4i64)?;
+        Ok((((first as i32 - 0xd800) << 10) + second as i32 - 0xdc00 + 0x10000, 2))
+    } else { Ok((first as i32, 1)) }
+}
+fn column_start(text: &[u16], used: usize, columns: usize, column: usize) -> Result<usize, i64> {
+    if column > columns || used > text.len() { return Err(-1); }
+    if column == columns { return Ok(used); }
+    let (mut index, mut current) = (0, 0);
+    while index < used {
+        let (codepoint, length) = point(text, index)?;
+        let w = width(codepoint);
+        let mut next = index + length;
+        if w > 0 {
+            current += w as usize;
+            if current == column {
+                while next < used {
+                    let (p, n) = point(text, next)?;
+                    if width(p) > 0 { break; }
+                    next += n;
                 }
-                if current > column { return Ok(index); }
+                return Ok(next);
             }
-            index = next;
+            if current > column { return Ok(index); }
         }
-        Err(-4)
+        index = next;
     }
-    fn wide_at(&self, column: usize) -> Result<bool, i64> {
-        let (mut index, mut current) = (0, 0);
-        while index < self.used {
-            let (p, n) = self.point(index)?;
-            index += n;
-            let w = width(p);
-            if w > 0 {
-                if current == column && w == 2 { return Ok(true); }
-                current += w as usize;
-                if current > column { return Ok(false); }
-            }
+    Err(-4)
+}
+fn wide_at(text: &[u16], used: usize, column: usize) -> Result<bool, i64> {
+    let (mut index, mut current) = (0, 0);
+    while index < used {
+        let (p, n) = point(text, index)?;
+        index += n;
+        let w = width(p);
+        if w > 0 {
+            if current == column && w == 2 { return Ok(true); }
+            current += w as usize;
+            if current > column { return Ok(false); }
         }
-        Ok(false)
     }
+    Ok(false)
+}
+impl Row<'_> {
+    fn point(&self, index: usize) -> Result<(i32, usize), i64> { point(self.text, index) }
+    fn start(&self, column: usize) -> Result<usize, i64> {
+        column_start(self.text, self.used, self.styles.len(), column)
+    }
+    fn wide_at(&self, column: usize) -> Result<bool, i64> { wide_at(self.text, self.used, column) }
     fn resize_cell(&mut self, start: usize, old: usize, new: usize) -> Result<(), i64> {
         let old_end = start.checked_add(old).ok_or(-4i64)?;
         let new_end = start.checked_add(new).ok_or(-4i64)?;
@@ -131,6 +137,74 @@ pub unsafe extern "C" fn zhiyu_row_set_char(
         Err(error) => error,
     }
 }
+/// Copy a column interval using a stable UTF-16 snapshot for self-copy.
+/// Non-self source slices must be disjoint from both destination slices.
+/// For self-copy, source_styles must be null and styles are read live from the
+/// destination, matching the existing Java copy order.
+#[no_mangle]
+pub unsafe extern "C" fn zhiyu_row_copy(
+    text: *mut u16, capacity: usize, styles: *mut i64, columns: usize,
+    used: usize, complex: bool, source: *const u16, source_capacity: usize,
+    source_used: usize, source_columns: usize, source_styles: *const i64,
+    source_complex: bool, from: i32, to: i32, destination: i32,
+) -> i64 {
+    if text.is_null() || styles.is_null() || source.is_null() || used > capacity
+        || columns > capacity || source_used > source_capacity
+        || source_columns > source_capacity || from < 0 || to < from
+        || to as usize > source_columns || destination < 0 { return -1; }
+    let source = std::slice::from_raw_parts(source, source_capacity);
+    let self_copy = source_styles.is_null();
+    let source_styles = if self_copy { &[][..] }
+        else { std::slice::from_raw_parts(source_styles, source_columns) };
+    let mut row = Row {
+        text: std::slice::from_raw_parts_mut(text, capacity),
+        styles: std::slice::from_raw_parts_mut(styles, columns), used,
+        complex: complex || source_complex,
+    };
+    let result = (|| -> Result<bool, i64> {
+        let (mut sx, mut dx) = (from as usize, destination as usize);
+        let mut index = column_start(source, source_used, source_columns, sx)?;
+        let end = column_start(source, source_used, source_columns, to as usize)?;
+        let mut second_half = sx > 0 && wide_at(source, source_used, sx - 1)?;
+        let (mut previous_width, mut bitmap) = (0, false);
+        while index < end {
+            let (mut p, n) = point(source, index)?;
+            index += n;
+            if second_half { p = 32; second_half = false; }
+            let w = width(p);
+            if w > 0 {
+                sx += previous_width;
+                dx += previous_width;
+                previous_width = w as usize;
+            }
+            let style = if self_copy { *row.styles.get(sx).ok_or(-1i64)? }
+                else { *source_styles.get(sx).ok_or(-1i64)? };
+            row.set(dx, p, style)?;
+            bitmap |= (style & (1 << 15)) != 0;
+        }
+        Ok(bitmap)
+    })();
+    match result {
+        Ok(bitmap) => row.used as i64 | ((row.complex as i64) << 32) | ((bitmap as i64) << 33),
+        Err(error) => error,
+    }
+}
+
+/// Read-only column lookup; storage is pinned only for this call.
+#[no_mangle]
+pub unsafe extern "C" fn zhiyu_row_lookup(
+    text: *const u16, capacity: usize, used: usize, columns: usize, column: i32,
+    wide: bool,
+) -> i32 {
+    if text.is_null() || used > capacity || columns > capacity || column < 0 { return -1; }
+    let text = std::slice::from_raw_parts(text, capacity);
+    if wide {
+        wide_at(text, used, column as usize).map(|v| v as i32).unwrap_or(-4)
+    } else {
+        column_start(text, used, columns, column as usize).map(|v| v as i32).unwrap_or(-4)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
