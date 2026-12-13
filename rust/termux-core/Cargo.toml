@@ -5,9 +5,11 @@ edition = "2021"
 license = "GPL-3.0-only"
 
 [lib]
-crate-type = ["rlib", "staticlib"]
+name = "termux"
+crate-type = ["rlib", "cdylib"]
 
 [dependencies]
+jni-sys = "=0.3.0"
 libc = "=0.2.177"
 
 [profile.release]

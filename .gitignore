@@ -40,6 +40,8 @@ Thumbs.db
 
 /termux-packages/
 /custom-bootstrap/
+/rust/android/
+/rust/termux-core/target/
 
 __pycache__/
 *.pyc

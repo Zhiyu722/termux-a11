@@ -55,16 +55,16 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             rust/termux-core/target
-          key: rust-core-${{ runner.os }}-1.85.1-${{ hashFiles('rust/termux-core/Cargo.toml', 'rust/termux-core/src/**') }}
+          key: rust-core-${{ runner.os }}-1.85.1-${{ hashFiles('rust/termux-core/Cargo.lock', 'rust/termux-core/Cargo.toml', 'rust/termux-core/src/**') }}
           restore-keys: rust-core-${{ runner.os }}-1.85.1-
       - name: Test Rust process core
         run: |
           cargo test --locked --manifest-path rust/termux-core/Cargo.toml -- --test-threads=1
           cargo build --locked --manifest-path rust/termux-core/Cargo.toml
-          cc -Wall -Wextra -Werror -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" terminal-emulator/src/test/native/wait-for-test.c rust/termux-core/target/debug/libzhiyu_termux_core.a -ldl -lpthread -lm -o /tmp/termux-wait-test
+          cc -Wall -Wextra -Werror -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
+            terminal-emulator/src/test/native/wait-for-test.c -Lrust/termux-core/target/debug \
+            -ltermux -Wl,-rpath,"$PWD/rust/termux-core/target/debug" -o /tmp/termux-wait-test
           /tmp/termux-wait-test
-          mkdir -p rust/host
-          cc -shared -fPIC -Wall -Wextra -Werror -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" terminal-emulator/src/main/jni/termux.c rust/termux-core/target/debug/libzhiyu_termux_core.a -ldl -lpthread -lm -o rust/host/libtermux.so
       - name: Build Rust process core for Android ARM64
         run: bash scripts/build-rust-core.sh
       - name: Compile and test
@@ -72,6 +72,8 @@ jobs:
           TERMUX_CUSTOM_BOOTSTRAP_DIR: ${{ github.workspace }}/custom-bootstrap
           TERMUX_SPLIT_APKS_FOR_DEBUG_BUILDS: '0'
         run: ./gradlew :terminal-emulator:testDebugUnitTest :app:assembleDebug --stacktrace
+      - name: Verify ARM64 terminal library and JNI exports inside the APK
+        run: python3 scripts/check-terminal-apk.py app/build/outputs/apk/debug/*.apk
       - uses: actions/upload-artifact@v4
         with:
           name: termux-zhiyu-arm64-apk

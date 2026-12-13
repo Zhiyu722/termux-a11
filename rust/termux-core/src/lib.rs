@@ -1,4 +1,6 @@
-//! Rust terminal process core with a stable C ABI for the Android JNI adapter.
+//! Terminal engine and Android JNI entry points.
+mod csi;
+mod jni;
 mod pty;
 mod width;
 mod row;

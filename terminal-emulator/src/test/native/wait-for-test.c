@@ -4,7 +4,10 @@
 #include <signal.h>
 #include <unistd.h>
 #include <sys/time.h>
-#include "../../main/jni/termux.c"
+#include <jni.h>
+#include <stdio.h>
+
+extern JNIEXPORT jint JNICALL Java_com_termux_terminal_JNI_waitFor(JNIEnv *, jclass, jint);
 
 static volatile sig_atomic_t interrupted;
 

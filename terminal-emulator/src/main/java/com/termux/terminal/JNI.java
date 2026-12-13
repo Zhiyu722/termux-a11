@@ -1,7 +1,7 @@
 package com.termux.terminal;
 
 /**
- * Native methods for pseudoterminal subprocesses. Rust core: rust/termux-core; JNI adapter: jni/termux.c.
+ * Terminal engine entry points implemented in rust/termux-core/src/jni.rs.
  */
 final class JNI {
 
@@ -39,6 +39,10 @@ final class JNI {
     public static native void close(int fileDescriptor);
 
     public static native long utf8Step(int state, byte input);
+
+    static native long csiPush(int[] args, int index, int sub, int input);
+
+    static native int sgr(int[] args, int count, int sub, int[] colors);
 
     public static native int wcWidth(int codePoint);
 

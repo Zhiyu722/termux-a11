@@ -11,12 +11,6 @@ android {
         minSdkVersion project.properties.minSdkVersion.toInteger()
         targetSdkVersion project.properties.targetSdkVersion.toInteger()
 
-        externalNativeBuild {
-            ndkBuild {
-                cFlags "-std=c11", "-Wall", "-Wextra", "-Werror", "-Os", "-fno-stack-protector", "-Wl,--gc-sections"
-            }
-        }
-
         ndk {
             abiFilters 'arm64-v8a'
         }
@@ -29,10 +23,8 @@ android {
         }
     }
 
-    externalNativeBuild {
-        ndkBuild {
-            path "src/main/jni/Android.mk"
-        }
+    sourceSets {
+        main.jniLibs.srcDirs = [rootProject.file('rust/android')]
     }
 
     compileOptions {
@@ -54,7 +46,7 @@ android {
 }
 
 tasks.withType(Test) {
-    systemProperty 'java.library.path', rootProject.file('rust/host').absolutePath
+    systemProperty 'java.library.path', rootProject.file('rust/termux-core/target/debug').absolutePath
     testLogging {
         events "started", "passed", "skipped", "failed"
         exceptionFormat "full"

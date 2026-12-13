@@ -1,12 +1,13 @@
 # Rust migration
 
 The Android app uses `termux-core` for PTY creation, terminal sizing, UTF-8
-terminal flags, descriptor ownership and process exit handling. Unicode width tables, UTF-16 column lookup, interval copying, incremental UTF-8 decoding and cell writes also
-run in Rust. Java retains the renderer-facing arrays; Rust borrows them only
-for the duration of each write. The C file in
-`terminal-emulator/src/main/jni` marshals Java arguments and calls its C ABI.
-The JNI library links the Rust static library; there is no duplicate C PTY
-implementation or runtime fallback.
+terminal flags, descriptor ownership and process exit handling. It also handles
+Unicode width, UTF-16 column lookup, interval copying, UTF-8 decoding, cell
+writes, numeric CSI arguments and SGR colors and effects. The renderer owns
+its arrays. Rust borrows them during calls. Cargo builds libtermux.so directly
+for Linux tests and Android ARM64, including the JNI entry points. Process
+arguments, paths and environment values are converted from Java UTF-16 to
+standard UTF-8 before execution.
 
 The Android UI, input method integration and terminal escape-sequence emulator
 remain Java during this first migration stage. Migrating these modules is
@@ -15,12 +16,16 @@ ongoing; this is not a complete rewrite of Termux.
 GitHub Actions tests the process core on Linux (including a real PTY shell),
 cross-compiles it for Android ARM64, then runs existing emulator tests and
 builds the APK. JNI parity tests compare all Unicode codepoints and randomized
-row writes, overlapping copies and UTF-8 streams against the original Java implementations kept only in test sources. Rust dependencies and intermediate builds are cached.
+row writes, overlapping copies, UTF-8 streams and split SGR sequences against
+the original Java implementations kept only in test sources. CI checks the
+APK for the ARM64 library and every JNI entry point before uploading. Rust
+dependencies and intermediate builds are cached.
 
 Build order on a configured Linux CI runner:
 
 ```sh
-cargo test --manifest-path rust/termux-core/Cargo.toml -- --test-threads=1
+cargo build --locked --manifest-path rust/termux-core/Cargo.toml
+cargo test --locked --manifest-path rust/termux-core/Cargo.toml -- --test-threads=1
 rustup target add aarch64-linux-android
 bash scripts/build-rust-core.sh
 ./gradlew :terminal-emulator:testDebugUnitTest :app:assembleDebug
