@@ -7,6 +7,7 @@ image='system-images;android-30;google_apis;x86_64'
 ndk_version=$(sed -n 's/^ndkVersion=//p' candidate/gradle.properties)
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
 export ANDROID_SERIAL=emulator-5554
+export ANDROID_AVD_HOME="$RUNNER_TEMP/startup-avd"
 
 case "$1" in
     prepare)
@@ -14,7 +15,14 @@ case "$1" in
             sudo chown "$USER" /dev/kvm
         fi
         sdkmanager --install "ndk;$ndk_version" emulator platform-tools "$image"
-        avdmanager create avd --force --name startup --package "$image" <<<no
+        mkdir -p "$ANDROID_AVD_HOME"
+        avdmanager create avd --force --name startup --package "$image" \
+            --path "$ANDROID_AVD_HOME/startup.avd" --device pixel_2 <<<no
+        # The SDK tools and emulator may use different default AVD registry directories.
+        test -s "$ANDROID_AVD_HOME/startup.avd/config.ini"
+        printf 'avd.ini.encoding=UTF-8\npath=%s/startup.avd\ntarget=android-30\n' \
+            "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/startup.ini"
+        emulator -list-avds | grep -x startup
         rustup toolchain install 1.85.1 --profile minimal --target x86_64-linux-android
         ;;
     baseline|candidate)
