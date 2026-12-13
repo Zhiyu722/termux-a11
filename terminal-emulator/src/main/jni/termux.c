@@ -170,3 +170,9 @@ release_text:
     (*env)->ReleasePrimitiveArrayCritical(env, text_array, text, 0);
     return result;
 }
+
+extern unsigned long long zhiyu_utf8_step(unsigned int, unsigned char);
+JNIEXPORT jlong JNICALL Java_com_termux_terminal_JNI_utf8Step(
+    JNIEnv* UNUSED(env), jclass UNUSED(clazz), jint state, jbyte input) {
+    return (jlong)zhiyu_utf8_step((unsigned int)state, (unsigned char)input);
+}

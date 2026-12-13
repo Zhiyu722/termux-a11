@@ -38,6 +38,8 @@ final class JNI {
     /** Close a file descriptor through the close(2) system call. */
     public static native void close(int fileDescriptor);
 
+    public static native long utf8Step(int state, byte input);
+
     public static native int wcWidth(int codePoint);
 
     public static native long rowCopy(char[] text, long[] styles, int used, boolean complex,

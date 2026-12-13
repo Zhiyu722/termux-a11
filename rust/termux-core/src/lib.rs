@@ -2,6 +2,7 @@
 mod pty;
 mod width;
 mod row;
+mod utf8;
 
 /// Interpret a Linux waitpid status using the existing Termux convention:
 /// normal exit codes are positive, terminating signals are negative.
