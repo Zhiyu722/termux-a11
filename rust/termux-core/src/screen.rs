@@ -342,6 +342,18 @@ mod tests {
     fn text(s: &Screen, y: i32) -> String { String::from_utf16(&s.line(y).unwrap().text).unwrap() }
 
     #[test]
+    fn compact_line_with_wide_glyph_can_be_shifted() {
+        let mut screen = Screen::new(5, 2, 3, NORMAL);
+        let line = screen.line_mut(0).unwrap();
+        line.set(0, '枝' as i32, NORMAL);
+        line.set(2, 'c' as i32, NORMAL);
+        line.set(3, 'e' as i32, NORMAL);
+        assert_eq!(line.text.len(), 4);
+        assert!(screen.copy(1, 0, 4, 1, 0, 0));
+        assert_eq!(text(&screen, 0), " ce  ");
+    }
+
+    #[test]
     fn bounded_history_keeps_fixed_rows() {
         let mut screen = Screen::new(2, 4, 6, NORMAL);
         assert_eq!(screen.lines.len(), 4);

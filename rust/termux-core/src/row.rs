@@ -150,7 +150,9 @@ pub unsafe extern "C" fn zhiyu_row_copy(
 ) -> i64 {
     if text.is_null() || styles.is_null() || source.is_null() || used > capacity
         || columns > capacity || source_used > source_capacity
-        || source_columns > source_capacity || from < 0 || to < from
+        // A wide glyph occupies two columns but can use one UTF-16 unit.
+        // The style slice is sized by columns, the text slice by source_used.
+        || from < 0 || to < from
         || to as usize > source_columns || destination < 0 { return -1; }
     let source = std::slice::from_raw_parts(source, source_capacity);
     let self_copy = source_styles.is_null();
