@@ -2,6 +2,7 @@
 //! entering a critical region. Guards release pins on every return path.
 use crate::{csi, pty, row, utf8, width};
 use jni_sys::*;
+mod buffer;
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::ptr::{null, null_mut};
 

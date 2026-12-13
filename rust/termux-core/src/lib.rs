@@ -5,6 +5,7 @@ mod keys;
 mod pty;
 mod width;
 mod row;
+mod screen;
 mod utf8;
 
 /// Interpret a Linux waitpid status using the existing Termux convention:

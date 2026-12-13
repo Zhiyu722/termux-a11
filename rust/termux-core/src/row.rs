@@ -2,20 +2,20 @@
 //! No allocation, locks, I/O or Java callbacks occur while JNI pins the arrays.
 use crate::width::zhiyu_wcwidth as width;
 const MAX_COMBINING: usize = 15;
-struct Row<'a> {
-    text: &'a mut [u16],
-    styles: &'a mut [i64],
-    used: usize,
-    complex: bool,
+pub(crate) struct Row<'a> {
+    pub(crate) text: &'a mut [u16],
+    pub(crate) styles: &'a mut [i64],
+    pub(crate) used: usize,
+    pub(crate) complex: bool,
 }
-fn point(text: &[u16], index: usize) -> Result<(i32, usize), i64> {
+pub(crate) fn point(text: &[u16], index: usize) -> Result<(i32, usize), i64> {
     let first = *text.get(index).ok_or(-4i64)?;
     if (0xd800..=0xdbff).contains(&first) {
         let second = *text.get(index + 1).ok_or(-4i64)?;
         Ok((((first as i32 - 0xd800) << 10) + second as i32 - 0xdc00 + 0x10000, 2))
     } else { Ok((first as i32, 1)) }
 }
-fn column_start(text: &[u16], used: usize, columns: usize, column: usize) -> Result<usize, i64> {
+pub(crate) fn column_start(text: &[u16], used: usize, columns: usize, column: usize) -> Result<usize, i64> {
     if column > columns || used > text.len() { return Err(-1); }
     if column == columns { return Ok(used); }
     let (mut index, mut current) = (0, 0);
@@ -69,7 +69,7 @@ impl Row<'_> {
         self.used = used;
         Ok(())
     }
-    fn set(&mut self, mut column: usize, point: i32, style: i64) -> Result<(), i64> {
+    pub(crate) fn set(&mut self, mut column: usize, point: i32, style: i64) -> Result<(), i64> {
         if column >= self.styles.len() { return Err(-1); }
         if !(0..=0x10ffff).contains(&point) { return Err(-3); }
         self.styles[column] = style;

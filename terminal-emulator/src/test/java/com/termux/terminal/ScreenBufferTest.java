@@ -62,4 +62,40 @@ public class ScreenBufferTest extends TerminalTestCase {
 		assertEquals("", mTerminal.getScreen().getWordAtLocation(1, 2));
 		assertEquals("", mTerminal.getScreen().getWordAtLocation(2, 2));
 	}
+
+    public void testWordSelectionByDisplayColumn() {
+        withTerminalSized(8, 3).enterString("中文 abcdef e\u0301z");
+        TerminalBuffer buffer = mTerminal.getScreen();
+        assertEquals("中文", buffer.getWordAtLocation(0, 0));
+        assertEquals("中文", buffer.getWordAtLocation(3, 0));
+        assertEquals("", buffer.getWordAtLocation(4, 0));
+        assertEquals("abcdef", buffer.getWordAtLocation(5, 0));
+        assertEquals("abcdef", buffer.getWordAtLocation(2, 1));
+        assertEquals("e\u0301z", buffer.getWordAtLocation(5, 1));
+        assertEquals("", buffer.getWordAtLocation(6, 1));
+        assertEquals("中", buffer.getSelectedText(1, 0, 1, 0));
+    }
+
+    public void testClosingAndReusingSessions() {
+        TerminalBuffer first = new TerminalBuffer(8, 5, 3);
+        long stale = first.handle;
+        first.close();
+        first.close();
+        try (TerminalBuffer second = new TerminalBuffer(8, 5, 3)) {
+            assertFalse(JNI.screenSet(stale, 0, 0, 'X', 0));
+            assertEquals("", second.getTranscriptText());
+        }
+    }
+
+    public void testOverlappingStylesAndLongCombiningSequence() {
+        withTerminalSized(8, 2).enterString("\033[31ma\033[32mb\033[33mc");
+        TerminalBuffer screen = mTerminal.getScreen();
+        screen.blockCopy(0, 0, 3, 1, 1, 0);
+        assertEquals("aabc", screen.getTranscriptText());
+        for (int i = 1; i <= 3; i++) assertEquals(i, TextStyle.decodeForeColor(screen.getStyleAt(0, i)));
+        for (int i = 0; i < 12; i++) screen.setChar(1, 0, 0x301, 0);
+        assertEquals(20, screen.getLine(0).getSpaceUsed());
+        screen.blockSet(0, 0, 8, 1, ' ', TextStyle.NORMAL);
+        assertEquals(8, screen.getLine(0).getSpaceUsed());
+    }
 }

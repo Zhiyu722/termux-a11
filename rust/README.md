@@ -5,8 +5,11 @@ terminal flags, descriptor ownership and process exit handling. It also handles
 Unicode width, UTF-16 column lookup, interval copying, UTF-8 decoding, cell
 writes, numeric CSI arguments, SGR colors and effects, key and termcap
 translation, mouse input, clipboard framing and keyboard input encoding.
-The UTF-8 decoder accepts up to 4096 bytes per call. The renderer owns
-its arrays. Rust borrows them during calls. Cargo builds libtermux.so directly
+The UTF-8 decoder accepts up to 4096 bytes per call. Rust holds the active screen and scrollback in a bounded deque, including
+line wrapping, resizing, selections, rectangle updates and bitmap references.
+The renderer reuses a viewport of UTF-16 row snapshots. Each screen has a checked
+ID and can be dropped independently when its Java owner is released.
+Cargo builds libtermux.so directly
 for Linux tests and Android ARM64, including the JNI entry points. Process
 arguments, paths and environment values are converted from Java UTF-16 to
 standard UTF-8 before execution.

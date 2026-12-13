@@ -143,14 +143,13 @@ public abstract class TerminalTestCase extends TestCase {
 
 	protected TerminalTestCase assertInvariants() {
 		TerminalBuffer screen = mTerminal.getScreen();
-		TerminalRow[] lines = screen.mLines;
-
-		Set<LineWrapper> linesSet = new HashSet<>();
-		for (int i = 0; i < lines.length; i++) {
-			if (lines[i] == null) continue;
-			assertTrue("Line exists at multiple places: " + i, linesSet.add(new LineWrapper(lines[i])));
-			char[] text = lines[i].mText;
-			int usedChars = lines[i].getSpaceUsed();
+        Set<LineWrapper> linesSet = new HashSet<>();
+        for (int i = -screen.getActiveTranscriptRows(); i < screen.mScreenRows; i++) {
+            TerminalRow line = screen.getLine(i);
+            // A viewport owns a separate snapshot per row. Scrollback reuses these slots.
+            if (i >= 0) assertTrue("Repeated row snapshot " + i, linesSet.add(new LineWrapper(line)));
+            char[] text = line.mText;
+            int usedChars = line.getSpaceUsed();
 			int currentColumn = 0;
 			for (int j = 0; j < usedChars; j++) {
 				char c = text[j];
@@ -168,7 +167,7 @@ public abstract class TerminalTestCase extends TestCase {
 				assertFalse("The first column should not start with combining character", currentColumn == 0 && width < 0);
 				if (width > 0) currentColumn += width;
 			}
-			assertEquals("Line whose width does not match screens. line=" + new String(lines[i].mText, 0, lines[i].getSpaceUsed()),
+			assertEquals("Line whose width does not match screens. line=" + new String(line.mText, 0, line.getSpaceUsed()),
 					screen.mColumns, currentColumn);
 		}
 
@@ -211,12 +210,12 @@ public abstract class TerminalTestCase extends TestCase {
 
 	public TerminalTestCase assertLineWraps(boolean... lines) {
 		for (int i = 0; i < lines.length; i++)
-			assertEquals("line=" + i, lines[i], mTerminal.getScreen().mLines[mTerminal.getScreen().externalToInternalRow(i)].mLineWrap);
+			assertEquals("line=" + i, lines[i], mTerminal.getScreen().getLine(i).mLineWrap);
 		return this;
 	}
 
 	protected TerminalTestCase assertLineStartsWith(int line, int... codePoints) {
-		char[] chars = mTerminal.getScreen().mLines[mTerminal.getScreen().externalToInternalRow(line)].mText;
+		char[] chars = mTerminal.getScreen().getLine(line).mText;
 		int charIndex = 0;
 		for (int i = 0; i < codePoints.length; i++) {
 			int lineCodePoint = chars[charIndex++];
@@ -300,12 +299,12 @@ public abstract class TerminalTestCase extends TestCase {
 	}
 
 	public void assertForegroundColorAt(int externalRow, int column, int color) {
-		long style = mTerminal.getScreen().mLines[mTerminal.getScreen().externalToInternalRow(externalRow)].getStyle(column);
+		long style = mTerminal.getScreen().getLine(externalRow).getStyle(column);
 		assertEquals(color, TextStyle.decodeForeColor(style));
 	}
 
 	public void assertBackgroundColorAt(int externalRow, int column, int color) {
-		long style = mTerminal.getScreen().mLines[mTerminal.getScreen().externalToInternalRow(externalRow)].getStyle(column);
+		long style = mTerminal.getScreen().getLine(externalRow).getStyle(column);
 		assertEquals(color, TextStyle.decodeBackColor(style));
 	}
 

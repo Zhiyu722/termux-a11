@@ -51,6 +51,23 @@ public final class TerminalRow {
         mHasTerminalBitmap |= (result & (1L << 33)) != 0;
     }
 
+    /** Refresh a renderer snapshot. A negative length requests a larger UTF-16 buffer. */
+    void readFromScreen(long screen, int row) {
+        long state;
+        while ((state = JNI.screenLine(screen, row, mText, mStyle)) < 0) {
+            mText = new char[(int) -state];
+        }
+        if (state == 0) {
+            clear(TextStyle.NORMAL);
+            mLineWrap = false;
+            return;
+        }
+        mSpaceUsed = (int) state;
+        mHasNonOneWidthOrSurrogateChars = (state & (1L << 32)) != 0;
+        mHasTerminalBitmap = (state & (1L << 33)) != 0;
+        mLineWrap = (state & (1L << 34)) != 0;
+    }
+
     public int getSpaceUsed() {
         return mSpaceUsed;
     }

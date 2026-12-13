@@ -57,6 +57,22 @@ final class JNI {
 
     static native int sgr(int[] args, int count, int sub, int[] colors);
 
+    static native long screenNew(int columns, int rows, int limit);
+    static native void screenDrop(long id);
+    static native int screenHistory(long id, boolean clear);
+    static native long screenLine(long id, int y, char[] text, long[] styles);
+    static native boolean screenWrap(long id, int row, int set);
+    static native long screenStyle(long id, int row, int column);
+    static native boolean screenSet(long id, int x, int y, int ch, long style);
+    static native boolean screenFill(long id, int x, int y, int w, int h, int ch, long style);
+    static native boolean screenCopy(long id, int x, int y, int w, int h, int dx, int dy);
+    static native boolean screenScroll(long id, int top, int bottom, long style);
+    static native void screenEffects(long id, int bits, boolean enable, boolean reverse, boolean rect,
+        int lm, int rm, int top, int left, int bottom, int right);
+    static native String screenText(long id, int x1, int y1, int x2, int y2, boolean join, boolean full, boolean word);
+    static native int[] screenBitmaps(long id);
+    static native long screenResize(long id, int columns, int rows, int limit, int x, int y, long style, boolean alt);
+
     public static native int wcWidth(int codePoint);
 
     public static native long rowCopy(char[] text, long[] styles, int used, boolean complex,
