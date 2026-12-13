@@ -4,6 +4,29 @@ import java.io.UnsupportedEncodingException;
 
 public class UnicodeInputTest extends TerminalTestCase {
 
+    public void testUtf8AcrossAppendBoundaries() {
+        withTerminalSized(8, 2);
+        byte[] input = "中A".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        for (byte value : input) mTerminal.append(new byte[] {value}, 1);
+        assertLinesAre("中A     ", "        ");
+    }
+
+    public void testResetDropsPendingUtf8Bytes() {
+        withTerminalSized(8, 2);
+        mTerminal.append(new byte[] {(byte)0xe4, (byte)0xb8}, 2);
+        mTerminal.reset();
+        enterString("A");
+        assertLinesAre("A       ", "        ");
+    }
+
+    public void testEscapeResetWithinOneAppend() {
+        withTerminalSized(8, 2);
+        // ESC c resets the decoder too; the next multibyte glyph must start cleanly.
+        byte[] input = "A\033c中B".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        mTerminal.append(input, input.length);
+        assertLinesAre("中B     ", "        ");
+    }
+
 	public void testIllFormedUtf8SuccessorByteNotConsumed() throws Exception {
 		// The Unicode Standard Version 6.2 – Core Specification (http://www.unicode.org/versions/Unicode6.2.0/ch03.pdf):
 		// "If the converter encounters an ill-formed UTF-8 code unit sequence which starts with a valid first byte, but which does not
