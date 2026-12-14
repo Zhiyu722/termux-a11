@@ -131,23 +131,38 @@ mod tests {
     fn repeated_osc_escape_bytes_stay_within_the_control_limit() {
         let (cols, rows) = (1, 1);
         let mut terminal = Terminal::new(cols, rows, 1, 1);
-        terminal.control_limit = 2;
-        terminal.control.push_str("ab");
-        terminal.state = State::String(b']', true);
         let (mut main, mut alt) = (
             Screen::new(cols, rows, rows, NORMAL),
             Screen::new(cols, rows, rows, NORMAL),
         );
         let mut screens = [&mut main, &mut alt];
 
-        terminal.process(&mut screens, 27);
-        assert!(terminal.control.len() <= terminal.control_limit);
-        assert_eq!(terminal.state, State::Ground);
-
-        for _ in 0..4096 {
+        // Exercise the two real limits through the parser. An oversized title
+        // recovers immediately, while clipboard data is discarded through ST.
+        for (prefix, limit, recovery) in [
+            ("2;", CONTROL_LIMIT, State::Ground),
+            ("52;c;", CLIPBOARD_LIMIT, State::String(DROP_OSC, false)),
+        ] {
+            for byte in b"\x1b]".iter().chain(prefix.as_bytes()) {
+                terminal.process(&mut screens, *byte as i32);
+            }
+            assert_eq!(terminal.control_limit, limit);
+            // The final ESC remains pending until the next byte arrives.
+            for _ in prefix.len()..=limit {
+                terminal.process(&mut screens, 27);
+            }
+            assert_eq!(terminal.control.len(), limit);
+            assert_eq!(terminal.state, State::String(b']', true));
             terminal.process(&mut screens, 27);
-            terminal.process(&mut screens, 27);
+            assert!(terminal.control.is_empty());
+            assert_eq!(terminal.state, recovery);
+            if recovery != State::Ground {
+                for &byte in b"ignored\x1b\\" {
+                    terminal.process(&mut screens, byte as i32);
+                }
+            }
+            assert_eq!(terminal.state, State::Ground);
+            assert!(terminal.events.is_empty());
         }
-        assert!(terminal.control.len() <= terminal.control_limit);
     }
 }
