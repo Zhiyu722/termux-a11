@@ -43,7 +43,13 @@ case "$1" in
         trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
         if ! python3 -u candidate/scripts/ci-startup.py measure; then
             tail -80 "$RUNNER_TEMP/emulator.log"
-            timeout 10 adb logcat -d -t 120 AndroidRuntime:E Termux:V StartupProbe:I '*:S' || true
+            # Filter before taking the tail; unrelated system messages can
+            # otherwise hide the first PTY error by the time the probe times out.
+            timeout 10 adb logcat -d -b main -b system -b crash |
+                grep -Ei 'StartupProbe|termux|AndroidRuntime|Fatal signal|UnsatisfiedLinkError' | tail -120 || true
+            timeout 10 adb shell dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp' || true
+            timeout 10 adb shell uiautomator dump /data/local/tmp/startup-failure.xml &&
+                timeout 10 adb shell cat /data/local/tmp/startup-failure.xml | head -c 3000 || true
             exit 1
         fi
         ;;

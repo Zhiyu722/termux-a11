@@ -43,12 +43,18 @@ def instrument(root):
     render = 'mRenderer.render(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3]);'
     if source.count(draw) != 1 or source.count(render) != 1:
         raise RuntimeError('Could not locate the terminal rendering probe points')
-    source = source.replace(draw, '    private boolean startupFrameDrawn;\n' + draw)
+    source = source.replace(draw, '    private boolean startupFrameDrawn, startupTextLogged;\n' + draw)
     view.write_text(source.replace(render, render + '''
-            if (!startupFrameDrawn && mEmulator.getSelectedText(0, mTopRow, mEmulator.mColumns, mTopRow + mEmulator.mRows).toString().contains("ZH_OK")) {
-                startupFrameDrawn = true;
-                long took = android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime();
-                android.util.Log.i("StartupProbe", "shell-draw=" + took);
+            if (!startupFrameDrawn) {
+                String visible = getText().toString().trim();
+                if (visible.contains("ZH_OK")) {
+                    startupFrameDrawn = true;
+                    long took = android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime();
+                    android.util.Log.i("StartupProbe", "shell-draw=" + took);
+                } else if (!startupTextLogged && !visible.isEmpty()) {
+                    startupTextLogged = true;
+                    android.util.Log.w("StartupProbe", "Unexpected first PTY output: " + visible.substring(0, Math.min(256, visible.length())));
+                }
             }'''))
 
 
@@ -86,9 +92,15 @@ def install(label):
     shell('run-as', PKG, 'mkdir', '-p', 'files/home', 'files/usr/bin', 'files/usr/tmp',
           'files/usr/etc/termux', 'shared_prefs')
     shell('run-as', PKG, 'touch', 'files/usr/etc/.zhiyu-prefix-repair-v1')
+    # Termux gives non-failsafe sessions only $PREFIX/bin on PATH. Android's
+    # printf can be an external applet, so use the mksh builtin echo instead.
     shell('run-as', PKG, '/system/bin/sh', '-c', 'cat > files/usr/bin/login',
-          input='#!/system/bin/sh\nprintf "ZH_OK\\n"\nexec /system/bin/sh -i\n')
+          input='#!/system/bin/sh\necho ZH_OK\n[ "$1" = --check ] && exit 0\nexec /system/bin/sh -i\n')
     shell('run-as', PKG, 'chmod', '700', 'files/usr/bin/login')
+    check = shell('run-as', PKG, '/system/bin/sh', '-c',
+                  'PATH="$PWD/files/usr/bin" /system/bin/sh files/usr/bin/login --check')
+    if check != 'ZH_OK':
+        raise RuntimeError(f'{label} login fixture did not print the marker: {check!r}')
     shell('run-as', PKG, '/system/bin/sh', '-c', f'cat > shared_prefs/{PKG}_preferences.xml',
           input='''<map>
               <boolean name="ignore_battery_optimizations_requested" value="true" />
@@ -110,7 +122,11 @@ def launch(label, warmup=False):
     total = re.search(r'TotalTime:\s*(\d+)', result)
     if 'Status: ok' not in result or 'LaunchState: COLD' not in result or not total:
         raise RuntimeError(f'Expected a cold launch of {label}\n{result}')
-    marker = await_result(shell_draw)
+    try:
+        marker = await_result(shell_draw)
+    except RuntimeError:
+        print(f'{label} cold launch without a rendered PTY marker\n{result}')
+        raise
     if warmup:
         shell('uiautomator', 'dump', '/data/local/tmp/startup.xml')
         content = shell('cat', '/data/local/tmp/startup.xml')
