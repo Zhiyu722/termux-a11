@@ -8,6 +8,7 @@ import statistics
 import subprocess
 import sys
 import time
+import xml.etree.ElementTree as ET
 import zipfile
 
 PKG = 'com.zhiyu.termux'
@@ -114,6 +115,25 @@ def shell_draw():
     return re.search(r'shell-draw=(\d+)', logs)
 
 
+def check_controls(label):
+    def hierarchy():
+        shell('uiautomator', 'dump', '/data/local/tmp/startup.xml')
+        return ET.fromstring(shell('cat', '/data/local/tmp/startup.xml'))
+
+    tree = hierarchy()
+    keys = {node.get('text'): node.get('bounds') for node in tree.iter('node')}
+    if not {'ESC', 'CTRL', '☰', '⎘', '⌨'} <= keys.keys():
+        raise RuntimeError(f'{label} missing toolbar keys: {sorted(keys)}')
+    x1, y1, x2, y2 = map(int, re.findall(r'\d+', keys['☰']))
+    shell('input', 'tap', str((x1 + x2) // 2), str((y1 + y2) // 2))
+    ids = {node.get('resource-id', '').split('/')[-1] for node in hierarchy().iter('node')}
+    missing = {'settings_button', 'terminal_sessions_list', 'toggle_keyboard_button', 'new_session_button'} - ids
+    if missing:
+        raise RuntimeError(f'{label} missing drawer controls: {sorted(missing)}')
+    shell('input', 'keyevent', 'KEYCODE_BACK')
+    print(f'{label} toolbar and drawer verified')
+
+
 def launch(label, warmup=False):
     install(label)
     # DocumentsUI may acquire TermuxDocumentsProvider just after an APK swap,
@@ -144,10 +164,7 @@ def launch(label, warmup=False):
         print(f'{label} cold launch without a rendered PTY marker\n{result}')
         raise
     if warmup:
-        shell('uiautomator', 'dump', '/data/local/tmp/startup.xml')
-        content = shell('cat', '/data/local/tmp/startup.xml')
-        if 'terminal_toolbar_extra_keys' not in content and 'text="ESC"' not in content:
-            raise RuntimeError(f'{label} toolbar is missing\n{content[:1000]}')
+        check_controls(label)
     if not any(ACTIVITY in line and 'mCurrentFocus=' in line
                for line in shell('dumpsys', 'window', 'windows').splitlines()):
         # Android builds differ in where the focus window is printed.

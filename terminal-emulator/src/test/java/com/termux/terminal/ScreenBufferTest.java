@@ -76,6 +76,48 @@ public class ScreenBufferTest extends TerminalTestCase {
         assertEquals("中", buffer.getSelectedText(1, 0, 1, 0));
     }
 
+    public void testDisplayWidthsFollowReusedScrollbackSnapshot() {
+        try (TerminalBuffer screen = new TerminalBuffer(6, 3, 2)) {
+            screen.setChar(0, 0, '中', TextStyle.NORMAL);
+            screen.setChar(2, 0, 'e', TextStyle.NORMAL);
+            screen.setChar(2, 0, 0x301, TextStyle.NORMAL);
+            screen.setChar(3, 0, 0x1f600, TextStyle.NORMAL);
+            screen.setChar(5, 0, '!', TextStyle.NORMAL);
+            screen.scrollDownOneLine(0, 2, TextStyle.NORMAL);
+            screen.blockSet(0, 1, 6, 1, 'X', TextStyle.NORMAL);
+
+            // Row -1 in scrollback and row 1 in the viewport share a snapshot slot.
+            TerminalRow row = screen.getLine(1);
+            assertEquals(1, row.getDisplayWidth(0));
+            assertSame(row, screen.getLine(-1));
+            assertEquals("中e\u0301\ud83d\ude00!", new String(row.mText, 0, row.getSpaceUsed()));
+            assertEquals(2, row.getDisplayWidth(0));
+            assertEquals(1, row.getDisplayWidth(1));
+            assertEquals(0, row.getDisplayWidth(2));
+            assertEquals(2, row.getDisplayWidth(3));
+            assertEquals(1, row.getDisplayWidth(5));
+
+            assertSame(row, screen.getLine(1));
+            for (int i = 0; i < 6; i++) assertEquals(1, row.getDisplayWidth(i));
+        }
+    }
+
+    public void testDisplayWidthsAfterGrowingSnapshotBuffer() {
+        try (TerminalBuffer screen = new TerminalBuffer(4, 2, 2)) {
+            TerminalRow row = screen.getLine(0);
+            screen.setChar(0, 0, 'a', TextStyle.NORMAL);
+            for (int i = 0; i < 10; i++) screen.setChar(0, 0, 0x301, TextStyle.NORMAL);
+            screen.setChar(1, 0, 0x1f600, TextStyle.NORMAL);
+            screen.setChar(3, 0, 'Z', TextStyle.NORMAL);
+            assertSame(row, screen.getLine(0));
+            assertEquals(14, row.getSpaceUsed());
+            assertEquals(1, row.getDisplayWidth(0));
+            for (int i = 1; i <= 10; i++) assertEquals(0, row.getDisplayWidth(i));
+            assertEquals(2, row.getDisplayWidth(11));
+            assertEquals(1, row.getDisplayWidth(13));
+        }
+    }
+
     public void testClosingAndReusingSessions() {
         TerminalBuffer first = new TerminalBuffer(8, 5, 3);
         long stale = first.handle;

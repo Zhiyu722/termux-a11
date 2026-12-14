@@ -215,8 +215,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         setActivityTheme();
 
         super.onCreate(savedInstanceState);
-        getWindow().setBackgroundDrawableResource(android.R.color.black);
-
         setContentView(R.layout.activity_termux);
 
         // Load termux shared preferences
@@ -249,11 +247,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         setTerminalToolbarView(savedInstanceState);
 
-        setSettingsButtonView();
-
-        setNewSessionButtonView();
-
-        setToggleKeyboardView();
+        prepareDrawer(savedInstanceState != null);
 
         registerForContextMenu(mTerminalView);
 
@@ -471,7 +465,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (pendingService == null || pendingService.mWantsToStop || !mIsVisible || isFinishing() || isDestroyed()) return;
         mTermuxService = pendingService;
         pendingService = null;
-        setTermuxSessionsListView();
+        if (findViewById(R.id.terminal_sessions_list) != null) setTermuxSessionsListView();
 
         final Intent intent = getIntent();
         setIntent(null);
@@ -574,6 +568,42 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         if (mTermuxTerminalSessionActivityClient != null)
             mTermuxTerminalSessionActivityClient.onCreate();
+    }
+
+    /** Retain the drawer's size and gestures, and create its controls on first use. */
+    private void prepareDrawer(boolean restoring) {
+        // An already open drawer can be restored without a slide callback.
+        if (restoring) {
+            populateDrawer(findViewById(R.id.left_drawer));
+            return;
+        }
+        DrawerLayout drawer = getDrawer();
+        drawer.addDrawerListener(new DrawerLayout.SimpleDrawerListener() {
+            @Override public void onDrawerSlide(@NonNull View view, float offset) {
+                if (offset > 0) populate(view);
+            }
+
+            @Override public void onDrawerOpened(@NonNull View view) {
+                populate(view);
+            }
+
+            private void populate(View view) {
+                drawer.removeDrawerListener(this);
+                populateDrawer((ViewGroup) view);
+            }
+        });
+    }
+
+    private void populateDrawer(ViewGroup container) {
+        getLayoutInflater().inflate(R.layout.terminal_drawer, container, true);
+        setSettingsButtonView();
+        setNewSessionButtonView();
+        setToggleKeyboardView();
+        if (mTermuxService != null) {
+            setTermuxSessionsListView();
+            TerminalSession session = getCurrentSession();
+            if (session != null) mTermuxTerminalSessionActivityClient.checkAndScrollToSession(session);
+        }
     }
 
     private void setTermuxSessionsListView() {
@@ -945,7 +975,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
 
     public void termuxSessionListNotifyUpdated() {
-        mTermuxSessionListViewController.notifyDataSetChanged();
+        if (mTermuxSessionListViewController != null) mTermuxSessionListViewController.notifyDataSetChanged();
     }
 
     public boolean isVisible() {

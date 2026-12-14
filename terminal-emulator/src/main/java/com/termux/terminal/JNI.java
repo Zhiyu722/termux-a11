@@ -66,7 +66,7 @@ final class JNI {
     static native long screenNew(int columns, int rows, int limit);
     static native void screenDrop(long id);
     static native int screenHistory(long id, boolean clear);
-    static native long screenLine(long id, int y, char[] text, long[] styles);
+    static native long screenLine(long id, int y, char[] text, long[] styles, byte[] widths);
     static native boolean screenWrap(long id, int row, int set);
     static native long screenStyle(long id, int row, int column);
     static native boolean screenSet(long id, int x, int y, int ch, long style);

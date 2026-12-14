@@ -57,6 +57,7 @@ pub extern "system" fn Java_com_termux_terminal_JNI_screenHistory(
 #[no_mangle]
 pub unsafe extern "system" fn Java_com_termux_terminal_JNI_screenLine(
     env: *mut JNIEnv, _: jclass, id: jlong, y: jint, chars: jcharArray, styles: jlongArray,
+    widths: jbyteArray,
 ) -> jlong {
     let e = Env(env);
     let (capacity, columns) = (e.len(chars), e.len(styles));
@@ -64,7 +65,22 @@ pub unsafe extern "system" fn Java_com_termux_terminal_JNI_screenLine(
         let Some(line) = s.line(y) else { return 0; };
         if columns != line.styles.len() { return 0; }
         let len = line.text.len();
-        if capacity < len { return -(len as jlong); }
+        if capacity < len || (line.complex && e.len(widths) < len) { return -(len as jlong); }
+        // Most lines are one cell per UTF-16 unit. For the others, calculate
+        // each scalar's width once, in the same snapshot as the glyphs.
+        if line.complex {
+            let Some(pin) = e.pin(widths, 0) else { return 0; };
+            let out = std::slice::from_raw_parts_mut(pin.data.cast::<jbyte>(), len);
+            let mut i = 0;
+            while i < len {
+                let Ok((point, units)) = row::point(&line.text, i) else { return 0; };
+                out[i] = if (32..=126).contains(&point) { 1 } else {
+                    width::zhiyu_wcwidth(point) as jbyte
+                };
+                if units == 2 { out[i + 1] = 0; }
+                i += units;
+            }
+        }
         let jni = &**env;
         (jni.SetCharArrayRegion.unwrap())(env, chars, 0, len as jint, line.text.as_ptr());
         (jni.SetLongArrayRegion.unwrap())(env, styles, 0, columns as jint, line.styles.as_ptr());

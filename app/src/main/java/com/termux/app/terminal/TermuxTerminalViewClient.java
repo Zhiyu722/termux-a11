@@ -160,6 +160,8 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
      */
     @Override
     public void onEmulatorSet() {
+        // Replace the starting window with the session's actual palette on attachment.
+        mTermuxTerminalSessionActivityClient.updateBackgroundColor();
         if (!mTerminalCursorBlinkerStateAlreadySet) {
             // Start terminal cursor blinking if enabled
             // We need to wait for the first session to be attached that's set in

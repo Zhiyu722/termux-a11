@@ -17,6 +17,8 @@ public final class TerminalRow {
     public char[] mText;
     /** The number of java chars used in {@link #mText}. */
     private int mSpaceUsed;
+    /** Rust fills this reusable buffer only for complex screen snapshots. */
+    private byte[] mDisplayWidths;
     /** If this row has been line wrapped due to text output at the end of line. */
     boolean mLineWrap;
     /** The style bits of each cell in the row. See {@link TextStyle}. */
@@ -42,6 +44,7 @@ public final class TerminalRow {
         int required = Math.addExact(mSpaceUsed, Math.addExact(line.mSpaceUsed,
             Math.addExact(Math.multiplyExact(2, mColumns), 4)));
         if (mText.length < required) mText = Arrays.copyOf(mText, required);
+        mDisplayWidths = null;
         long result = JNI.rowCopy(mText, mStyle, mSpaceUsed, mHasNonOneWidthOrSurrogateChars,
             source, line.mSpaceUsed, line.mColumns, this == line ? null : line.mStyle,
             line.mHasNonOneWidthOrSurrogateChars, sourceX1, sourceX2, destinationX);
@@ -54,8 +57,9 @@ public final class TerminalRow {
     /** Refresh a renderer snapshot. A negative length requests a larger UTF-16 buffer. */
     void readFromScreen(long screen, int row) {
         long state;
-        while ((state = JNI.screenLine(screen, row, mText, mStyle)) < 0) {
-            mText = new char[(int) -state];
+        while ((state = JNI.screenLine(screen, row, mText, mStyle, mDisplayWidths)) < 0) {
+            if (mText.length < -state) mText = new char[(int) -state];
+            mDisplayWidths = new byte[mText.length];
         }
         if (state == 0) {
             clear(TextStyle.NORMAL);
@@ -70,6 +74,13 @@ public final class TerminalRow {
 
     public int getSpaceUsed() {
         return mSpaceUsed;
+    }
+
+    /** Terminal columns occupied by the code point starting at a UTF-16 index. */
+    public int getDisplayWidth(int utf16Index) {
+        if (!mHasNonOneWidthOrSurrogateChars) return 1;
+        // A row edited independently of the screen has no native snapshot.
+        return mDisplayWidths == null ? WcWidth.width(mText, utf16Index) : mDisplayWidths[utf16Index];
     }
 
     /** Column indices may refer to the second half of a wide glyph. */
@@ -92,6 +103,7 @@ public final class TerminalRow {
         // Reserve before pinning: a replacement can add a surrogate pair and spaces.
         if (mText.length - mSpaceUsed < 4)
             mText = Arrays.copyOf(mText, Math.max(mText.length + mColumns, mSpaceUsed + 4));
+        mDisplayWidths = null;
         long result = JNI.rowSetChar(mText, mStyle, mSpaceUsed,
             mHasNonOneWidthOrSurrogateChars, columnToSet, codePoint, style);
         if (result < 0)

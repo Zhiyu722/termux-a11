@@ -105,6 +105,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     /** If the user has executed the {@link TERMUX_SERVICE#ACTION_STOP_SERVICE} intent. */
     boolean mWantsToStop = false;
     private boolean destroyed;
+    private boolean inForeground;
 
     private static final String LOG_TAG = "TermuxService";
 
@@ -135,8 +136,8 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     public int onStartCommand(Intent intent, int flags, int startId) {
         Logger.logDebug(LOG_TAG, "onStartCommand");
 
-        // Run again in case service is already started and onCreate() is not called
-        runStartForeground();
+        // onCreate already published the foreground notification for a new service.
+        if (!inForeground) runStartForeground();
 
         String action = null;
         if (intent != null) {
@@ -225,11 +226,13 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     private void runStartForeground() {
         setupNotificationChannel();
         startForeground(TermuxConstants.TERMUX_APP_NOTIFICATION_ID, buildNotification());
+        inForeground = true;
     }
 
     /** Make service leave foreground mode. */
     private void runStopForeground() {
         stopForeground(true);
+        inForeground = false;
     }
 
     /** Request to stop service. */

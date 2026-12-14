@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- System starting window only. The activity switches to the terminal background immediately. -->
+<!-- Keep the prompt visible until the first terminal session attaches. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:drawable="@android:color/black" />
     <item android:gravity="center" android:drawable="@drawable/ic_foreground" />
