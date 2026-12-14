@@ -1,4 +1,4 @@
-//! UTF-16 row mutation. Arrays are borrowed from the Java renderer for this call.
+//! UTF-16 row mutation for the terminal screen and Java renderer snapshots.
 //! No allocation, locks, I/O or Java callbacks occur while JNI pins the arrays.
 use crate::width::zhiyu_wcwidth as width;
 const MAX_COMBINING: usize = 15;
@@ -7,6 +7,9 @@ pub(crate) struct Row<'a> {
     pub(crate) styles: &'a mut [i64],
     pub(crate) used: usize,
     pub(crate) complex: bool,
+    /// Java TerminalRow only removes the next base character when writing a wide glyph.
+    /// The live screen replaces both complete cells, including any combining marks.
+    pub(crate) legacy_overwrite: bool,
 }
 pub(crate) fn point(text: &[u16], index: usize) -> Result<(i32, usize), i64> {
     let first = *text.get(index).ok_or(-4i64)?;
@@ -72,8 +75,10 @@ impl Row<'_> {
     pub(crate) fn set(&mut self, mut column: usize, point: i32, style: i64) -> Result<(), i64> {
         if column >= self.styles.len() { return Err(-1); }
         if !(0..=0x10ffff).contains(&point) { return Err(-3); }
-        self.styles[column] = style;
         let new_width = width(point);
+        // Reject the placement before changing styles or breaking a previous wide glyph.
+        if new_width == 2 && column + 1 == self.styles.len() { return Err(-2); }
+        self.styles[column] = style;
         if !self.complex {
             if point >= 0x10000 || new_width != 1 { self.complex = true; }
             else { self.text[column] = point as u16; return Ok(()); }
@@ -88,8 +93,9 @@ impl Row<'_> {
         }
         let start = self.start(column)?;
         let old_width = width(self.point(start)?.0);
-        let old_end = if column + (old_width as usize) < self.styles.len() {
-            self.start(column + old_width as usize)?
+        let span = (if self.legacy_overwrite { old_width } else { old_width.max(new_width) }) as usize;
+        let old_end = if column + span < self.styles.len() {
+            self.start(column + span)?
         } else { self.used };
         let old_length = old_end.checked_sub(start).ok_or(-4i64)?;
         if combining {
@@ -113,12 +119,39 @@ impl Row<'_> {
         if old_width == 2 && new_width == 1 {
             self.resize_cell(next, 0, 1)?;
             self.text[next] = 32;
-        } else if old_width == 1 && new_width == 2 {
-            if column == self.styles.len() - 1 { return Err(-2); }
+        } else if self.legacy_overwrite && old_width == 1 && new_width == 2 {
             if column == self.styles.len() - 2 { self.used = next; }
             else { let n = self.point(next)?.1; self.resize_cell(next, n, 0)?; }
         }
         Ok(())
+    }
+
+    /// For a Java self-copy the text is a snapshot but styles are read live.
+    pub(crate) fn copy(&mut self, source: &[u16], source_columns: usize, source_styles: Option<&[i64]>,
+                       from: usize, to: usize, destination: usize) -> Result<bool, i64> {
+        let (mut sx, mut dx) = (from, destination);
+        let mut index = column_start(source, source.len(), source_columns, sx)?;
+        let end = column_start(source, source.len(), source_columns, to)?;
+        let mut second_half = sx > 0 && wide_at(source, source.len(), sx - 1)?;
+        let (mut previous_width, mut bitmap) = (0, false);
+        while index < end {
+            let (mut p, n) = point(source, index)?;
+            index += n;
+            if second_half { p = 32; second_half = false; }
+            let w = width(p);
+            if w > 0 {
+                sx += previous_width;
+                dx += previous_width;
+                previous_width = w as usize;
+            }
+            let style = match source_styles {
+                Some(styles) => *styles.get(sx).ok_or(-1i64)?,
+                None => *self.styles.get(sx).ok_or(-1i64)?,
+            };
+            self.set(dx, p, style)?;
+            bitmap |= (style & (1 << 15)) != 0;
+        }
+        Ok(bitmap)
     }
 }
 /// Pointers must be valid, disjoint, exclusively writable slices for the call.
@@ -130,7 +163,7 @@ pub unsafe extern "C" fn zhiyu_row_set_char(
     if text.is_null() || styles.is_null() || used > capacity || columns > capacity { return -4; }
     let mut row = Row {
         text: std::slice::from_raw_parts_mut(text, capacity),
-        styles: std::slice::from_raw_parts_mut(styles, columns), used, complex,
+        styles: std::slice::from_raw_parts_mut(styles, columns), used, complex, legacy_overwrite: true,
     };
     match row.set(column as usize, point, style) {
         Ok(()) => row.used as i64 | ((row.complex as i64) << 32),
@@ -154,39 +187,15 @@ pub unsafe extern "C" fn zhiyu_row_copy(
         // The style slice is sized by columns, the text slice by source_used.
         || from < 0 || to < from
         || to as usize > source_columns || destination < 0 { return -1; }
-    let source = std::slice::from_raw_parts(source, source_capacity);
-    let self_copy = source_styles.is_null();
-    let source_styles = if self_copy { &[][..] }
-        else { std::slice::from_raw_parts(source_styles, source_columns) };
+    let source = std::slice::from_raw_parts(source, source_used);
+    let source_styles = if source_styles.is_null() { None }
+        else { Some(std::slice::from_raw_parts(source_styles, source_columns)) };
     let mut row = Row {
         text: std::slice::from_raw_parts_mut(text, capacity),
         styles: std::slice::from_raw_parts_mut(styles, columns), used,
-        complex: complex || source_complex,
+        complex: complex || source_complex, legacy_overwrite: true,
     };
-    let result = (|| -> Result<bool, i64> {
-        let (mut sx, mut dx) = (from as usize, destination as usize);
-        let mut index = column_start(source, source_used, source_columns, sx)?;
-        let end = column_start(source, source_used, source_columns, to as usize)?;
-        let mut second_half = sx > 0 && wide_at(source, source_used, sx - 1)?;
-        let (mut previous_width, mut bitmap) = (0, false);
-        while index < end {
-            let (mut p, n) = point(source, index)?;
-            index += n;
-            if second_half { p = 32; second_half = false; }
-            let w = width(p);
-            if w > 0 {
-                sx += previous_width;
-                dx += previous_width;
-                previous_width = w as usize;
-            }
-            let style = if self_copy { *row.styles.get(sx).ok_or(-1i64)? }
-                else { *source_styles.get(sx).ok_or(-1i64)? };
-            row.set(dx, p, style)?;
-            bitmap |= (style & (1 << 15)) != 0;
-        }
-        Ok(bitmap)
-    })();
-    match result {
+    match row.copy(source, source_columns, source_styles, from as usize, to as usize, destination as usize) {
         Ok(bitmap) => row.used as i64 | ((row.complex as i64) << 32) | ((bitmap as i64) << 33),
         Err(error) => error,
     }
@@ -210,10 +219,31 @@ pub unsafe extern "C" fn zhiyu_row_lookup(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejected_wide_write_preserves_last_cell_and_its_neighbor() {
+        for legacy_overwrite in [false, true] {
+            let mut text = [32u16; 12];
+            let mut styles = [0i64; 3];
+            let mut row = Row { text: &mut text, styles: &mut styles, used: 3, complex: false, legacy_overwrite };
+            row.set(2, 'X' as i32, 9).unwrap();
+            assert_eq!(row.set(2, '中' as i32, 7), Err(-2));
+            assert_eq!(&row.text[..row.used], &[32, 32, 88]);
+            assert_eq!(&row.styles[..], &[0, 0, 9]);
+            assert!(!row.complex);
+
+            row.set(1, '枝' as i32, 4).unwrap();
+            row.set(2, 0x308, 6).unwrap();
+            assert_eq!(row.set(2, '😀' as i32, 8), Err(-2));
+            assert_eq!(&row.text[..row.used], &[32, '枝' as u16, 0x308]);
+            assert_eq!(&row.styles[..], &[0, 4, 6]);
+        }
+    }
+
     #[test]
     fn wide_and_combining_overwrite() {
         let mut text = [32u16; 48]; let mut styles = [0i64; 8];
-        let mut row = Row { text: &mut text, styles: &mut styles, used: 8, complex: false };
+        let mut row = Row { text: &mut text, styles: &mut styles, used: 8, complex: false, legacy_overwrite: false };
         row.set(1, 0x679c, 7).unwrap(); row.set(2, 0x308, 9).unwrap();
         assert_eq!(&row.text[..4], &[32, 0x679c, 0x308, 32]);
         assert_eq!(row.used, 8);
@@ -224,7 +254,7 @@ mod tests {
     #[test]
     fn combining_limit_and_supplementary() {
         let mut text = [32u16; 48]; let mut styles = [0i64; 8];
-        let mut row = Row { text: &mut text, styles: &mut styles, used: 8, complex: false };
+        let mut row = Row { text: &mut text, styles: &mut styles, used: 8, complex: false, legacy_overwrite: false };
         row.set(0, 0x1d11e, 0).unwrap();
         for _ in 0..100 { row.set(0, 0x308, 0).unwrap(); }
         assert_eq!(row.used, 24); assert_eq!(row.start(1), Ok(17));

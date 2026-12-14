@@ -49,7 +49,8 @@ impl Line {
             if width(ch) == 2 && col + 1 == self.styles.len() { return false; }
             let used = self.text.len();
             self.text.resize(used + 4, SPACE);
-            let mut cells = Row { text: &mut self.text, styles: &mut self.styles, used, complex: self.complex };
+            let mut cells = Row { text: &mut self.text, styles: &mut self.styles, used,
+                complex: self.complex, legacy_overwrite: false };
             let valid = cells.set(col, ch, style).is_ok();
             let size = cells.used;
             self.complex = cells.complex;
@@ -93,17 +94,14 @@ impl Line {
         }
         let used = self.text.len();
         self.text.resize(used + source.text.len() + 2 * self.styles.len() + 4, SPACE);
-        // Source and destination are distinct owned lines, including for self-copy.
-        let result = unsafe {
-            row::zhiyu_row_copy(self.text.as_mut_ptr(), self.text.len(), self.styles.as_mut_ptr(),
-                self.styles.len(), used, self.complex, source.text.as_ptr(), source.text.len(),
-                source.text.len(), source.styles.len(), source.styles.as_ptr(), source.complex,
-                start as i32, end as i32, dest as i32)
-        };
-        if result < 0 { self.text.truncate(used); return false; }
-        self.text.truncate(result as u32 as usize);
-        self.complex = result & (1 << 32) != 0;
-        self.bitmap |= result & (1 << 33) != 0;
+        let mut cells = Row { text: &mut self.text, styles: &mut self.styles, used,
+            complex: self.complex || source.complex, legacy_overwrite: false };
+        let result = cells.copy(&source.text, source.styles.len(), Some(&source.styles), start, end, dest);
+        let size = cells.used;
+        self.complex = cells.complex;
+        self.text.truncate(size);
+        let Ok(bitmap) = result else { return false; };
+        self.bitmap |= bitmap;
         true
     }
 }
@@ -341,6 +339,27 @@ impl Screen {
 mod tests {
     use super::*;
     fn text(s: &Screen, y: i32) -> String { String::from_utf16(&s.line(y).unwrap().text).unwrap() }
+
+    #[test]
+    fn wide_write_replaces_both_cells_including_combining_marks() {
+        let mut screen = Screen::new(5, 2, 3, NORMAL);
+        for y in 0..2 {
+            let line = screen.line_mut(y).unwrap();
+            assert!(line.set(1, 'a' as i32, NORMAL));
+            assert!(line.set(1, 0x308, NORMAL));
+            assert!(line.set(2, '𝄞' as i32, NORMAL));
+            assert!(line.set(2, 0x301, NORMAL));
+            assert!(line.set(2, 0x308, NORMAL));
+            assert!(line.set(3, 'e' as i32, NORMAL));
+            assert!(line.set(3, 0x301, NORMAL));
+        }
+        assert!(screen.line_mut(0).unwrap().set(1, '中' as i32, NORMAL));
+        assert_eq!(text(&screen, 0), " 中e\u{301} ");
+        assert!(screen.copy(1, 0, 2, 1, 1, 1));
+        assert_eq!(text(&screen, 1), " 中e\u{301} ");
+        assert!(screen.line_mut(1).unwrap().set(2, 'X' as i32, NORMAL));
+        assert_eq!(text(&screen, 1), "  Xe\u{301} ");
+    }
 
     #[test]
     fn compact_line_with_wide_glyph_can_be_shifted() {

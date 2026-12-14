@@ -116,12 +116,28 @@ def shell_draw():
 
 def launch(label, warmup=False):
     install(label)
-    adb('logcat', '-c')
-    result = shell('am', 'start', '-S', '-W', '-a', 'android.intent.action.MAIN',
-                   '-c', 'android.intent.category.LAUNCHER', '-n', ACTIVITY)
-    total = re.search(r'TotalTime:\s*(\d+)', result)
-    if 'Status: ok' not in result or 'LaunchState: COLD' not in result or not total:
-        raise RuntimeError(f'Expected a cold launch of {label}\n{result}')
+    # DocumentsUI may acquire TermuxDocumentsProvider just after an APK swap,
+    # starting the process again between force-stop and the launcher intent.
+    # Retry without reinstalling; never include a warm process in either sample.
+    for attempt in range(1, 5):
+        shell('am', 'force-stop', PKG)
+        time.sleep(0.5 * attempt)
+        if shell('sh', '-c', f'pidof {PKG} || true'):
+            print(f'{label} process restarted before launch, retrying ({attempt}/4)')
+            continue
+        adb('logcat', '-c')
+        result = shell('am', 'start', '-W', '-a', 'android.intent.action.MAIN',
+                       '-c', 'android.intent.category.LAUNCHER', '-n', ACTIVITY)
+        total = re.search(r'TotalTime:\s*(\d+)', result)
+        if 'Status: ok' not in result or not total:
+            raise RuntimeError(f'Failed launching {label}\n{result}')
+        if 'LaunchState: COLD' in result:
+            break
+        if not re.search(r'LaunchState: (WARM|HOT)\b', result):
+            raise RuntimeError(f'Unknown launch state for {label}\n{result}')
+        print(f'Excluded non-cold launch of {label} ({attempt}/4)\n{result}')
+    else:
+        raise RuntimeError(f'Could not obtain a cold launch of {label} in four attempts')
     try:
         marker = await_result(shell_draw)
     except RuntimeError:
