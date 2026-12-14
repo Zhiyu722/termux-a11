@@ -37,16 +37,40 @@ public final class RustKeysTest extends TestCase {
             JNI.mouse(0, 223, 223, false, 300, 300, false, false)));
     }
 
+    private static String character(int point, boolean alt, boolean ctrl, boolean physical) {
+        byte[] buf = new byte[5];
+        int size = JNI.encodeInput(alt, point, ctrl, physical, buf);
+        return new String(buf, 0, size, StandardCharsets.UTF_8);
+    }
+
+    public void testHardwareAndComposedInput() {
+        assertEquals("~", character(0x02dc, false, false, true));
+        assertEquals("\u02dc", character(0x02dc, false, false, false));
+        assertEquals("\u0060", character(0x02cb, false, false, true));
+        assertEquals("^", character(0x02c6, false, false, true));
+        assertEquals("中", character('中', false, false, true));
+        assertEquals("\033😀", character(0x1f600, true, false, false));
+    }
+
+    public void testControlCombinations() {
+        assertEquals("\033\003", character('C', true, true, true));
+        assertEquals("\003", character('c', false, true, false));
+        assertEquals("\000", character(' ', false, true, true));
+        assertEquals("\033", character('[', false, true, true));
+        assertEquals("\037", character('/', false, true, true));
+        assertEquals("\177", character('8', false, true, true));
+    }
+
     public void testEncodedInput() {
         byte[] buf = new byte[5];
         for (int point : new int[]{0, 27, 127, 128, 2047, 2048, 0x4e2d, 0xd7ff, 0xe000, 65535, 65536, 0x1f600, 0x10ffff}) {
             for (boolean escape : new boolean[]{true, false}) {
-                int size = JNI.encodeInput(escape, point, buf);
+                int size = JNI.encodeInput(escape, point, false, false, buf);
                 String expected = (escape ? "\033" : "") + new String(Character.toChars(point));
                 assertTrue(Arrays.equals(expected.getBytes(StandardCharsets.UTF_8), Arrays.copyOf(buf, size)));
             }
         }
-        for (int point : new int[]{-1, 0xd800, 0xdfff, 0x110000}) assertEquals(-1, JNI.encodeInput(false, point, buf));
-        assertEquals(-1, JNI.encodeInput(true, 0x1f600, new byte[4]));
+        for (int point : new int[]{-1, 0xd800, 0xdfff, 0x110000}) assertEquals(-1, JNI.encodeInput(false, point, false, false, buf));
+        assertEquals(-1, JNI.encodeInput(true, 0x1f600, false, false, new byte[4]));
     }
 }

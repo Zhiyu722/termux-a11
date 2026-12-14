@@ -199,6 +199,11 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     }
 
     @Override
+    public void onInputRejected(@NonNull TerminalSession session) {
+        if (mActivity.isVisible()) mActivity.showToast(mActivity.getString(R.string.msg_terminal_input_rejected), true);
+    }
+
+    @Override
     public void onBell(@NonNull TerminalSession session) {
         if (!mActivity.isVisible()) return;
 

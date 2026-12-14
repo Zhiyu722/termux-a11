@@ -21,11 +21,20 @@ pub unsafe extern "C" fn zhiyu_create_subprocess(
     pid_out: *mut c_int, rows: c_int, columns: c_int,
     width: c_int, height: c_int,
 ) -> c_int {
+    spawn(command, cwd, argv, envp, pid_out, rows, columns, width, height, 0)
+}
+
+pub unsafe fn spawn(
+    command: *const c_char, cwd: *const c_char,
+    argv: *const *const c_char, envp: *const *const c_char,
+    pid_out: *mut c_int, rows: c_int, columns: c_int,
+    width: c_int, height: c_int, flags: c_int,
+) -> c_int {
     if command.is_null() || cwd.is_null() || argv.is_null() || pid_out.is_null() {
         return -1;
     }
     *pid_out = 0;
-    let fd = libc::open(b"/dev/ptmx\0".as_ptr().cast(), libc::O_RDWR | libc::O_CLOEXEC);
+    let fd = libc::open(b"/dev/ptmx\0".as_ptr().cast(), libc::O_RDWR | libc::O_CLOEXEC | flags);
     if fd < 0 { return -1; }
     let master = OwnedFd::from_raw_fd(fd);
     let mut name = [0 as c_char; 128];

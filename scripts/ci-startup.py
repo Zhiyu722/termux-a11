@@ -46,10 +46,15 @@ def instrument(root):
         raise RuntimeError('Could not locate the terminal rendering probe points')
     source = source.replace(draw, '    private boolean startupFrameDrawn, startupTextLogged;\n' + draw)
     view.write_text(source.replace(render, render + '''
+            if (startupFrameDrawn && !startupTextLogged && getText().toString().contains("ZH_INPUT_OK")) {
+                startupTextLogged = true;
+                android.util.Log.i("StartupProbe", "round-trip-ok");
+            }
             if (!startupFrameDrawn) {
                 String visible = getText().toString().trim();
                 if (visible.contains("ZH_OK")) {
                     startupFrameDrawn = true;
+                    startupTextLogged = false;
                     long took = android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime();
                     android.util.Log.i("StartupProbe", "shell-draw=" + took);
                 } else if (!startupTextLogged && !visible.isEmpty()) {
@@ -98,6 +103,9 @@ def install(label):
     shell('run-as', PKG, '/system/bin/sh', '-c', 'cat > files/usr/bin/login',
           input='#!/system/bin/sh\necho ZH_OK\n[ "$1" = --check ] && exit 0\nexec /system/bin/sh -i\n')
     shell('run-as', PKG, 'chmod', '700', 'files/usr/bin/login')
+    shell('run-as', PKG, '/system/bin/sh', '-c', 'cat > files/usr/bin/zhcheck',
+          input='#!/system/bin/sh\necho ZH_INPUT_OK\n')
+    shell('run-as', PKG, 'chmod', '700', 'files/usr/bin/zhcheck')
     check = shell('run-as', PKG, '/system/bin/sh', '-c',
                   'PATH="$PWD/files/usr/bin" /system/bin/sh files/usr/bin/login --check')
     if check != 'ZH_OK':
@@ -124,6 +132,13 @@ def check_controls(label):
     keys = {node.get('text'): node.get('bounds') for node in tree.iter('node')}
     if not {'ESC', 'CTRL', '☰', '⎘', '⌨'} <= keys.keys():
         raise RuntimeError(f'{label} missing toolbar keys: {sorted(keys)}')
+    # The response cannot be matched by echoing the typed command itself.
+    shell('input', 'text', 'zhcheck')
+    shell('input', 'keyevent', 'KEYCODE_ENTER')
+    def round_trip():
+        return 'round-trip-ok' in adb('logcat', '-d', '-s', 'StartupProbe:I')
+    await_result(round_trip)
+    print(f'{label} PTY input and rendered response verified')
     x1, y1, x2, y2 = map(int, re.findall(r'\d+', keys['☰']))
     shell('input', 'tap', str((x1 + x2) // 2), str((y1 + y2) // 2))
     ids = {node.get('resource-id', '').split('/')[-1] for node in hierarchy().iter('node')}

@@ -1,6 +1,7 @@
 //! JNI boundary for the terminal. Array lengths and identity are checked before
 //! entering a critical region. Guards release pins on every return path.
-use crate::{pty, row, utf8, width};
+use crate::{pty, row, transport, utf8, width};
+use std::os::fd::{FromRawFd, OwnedFd};
 use jni_sys::*;
 mod buffer;
 mod engine;
@@ -97,29 +98,69 @@ pub unsafe extern "system" fn Java_com_termux_terminal_JNI_createSubprocess(
     env: *mut JNIEnv, _: jclass, command: jstring, cwd: jstring, arguments: jobjectArray,
     environment: jobjectArray, process_id: jintArray, rows: jint, columns: jint,
     width: jint, height: jint,
-) -> jint {
+) -> jlong {
     let e = Env(env);
-    if e.len(process_id) < 1 { return e.throw(c"Missing pid output"); }
-    let Some(cmd) = e.c_string(command) else { return e.throw(c"Invalid subprocess command"); };
-    let Some(dir) = e.c_string(cwd) else { return e.throw(c"Invalid working directory"); };
-    let Some(mut args) = e.strings(arguments) else { return e.throw(c"Invalid subprocess arguments"); };
-    let Some(vars) = e.strings(environment) else { return e.throw(c"Invalid environment"); };
+    if e.len(process_id) < 1 { return e.throw(c"Missing pid output") as jlong; }
+    let Some(cmd) = e.c_string(command) else { return e.throw(c"Invalid subprocess command") as jlong; };
+    let Some(dir) = e.c_string(cwd) else { return e.throw(c"Invalid working directory") as jlong; };
+    let Some(mut args) = e.strings(arguments) else { return e.throw(c"Invalid subprocess arguments") as jlong; };
+    let Some(vars) = e.strings(environment) else { return e.throw(c"Invalid environment") as jlong; };
     if args.is_empty() { args.push(cmd.clone()); }
     let argv = pointers(&args);
     let envp = pointers(&vars);
+    let Ok(wake) = transport::wake_fd() else { return e.throw(c"Could not create a PTY event") as jlong; };
     let mut pid = 0;
-    let fd = pty::zhiyu_create_subprocess(cmd.as_ptr(), dir.as_ptr(), argv.as_ptr(),
-        envp.as_ptr(), &mut pid, rows, columns, width, height);
-    if fd < 0 { return e.throw(c"Could not create the terminal subprocess"); }
+    let fd = pty::spawn(cmd.as_ptr(), dir.as_ptr(), argv.as_ptr(),
+        envp.as_ptr(), &mut pid, rows, columns, width, height, libc::O_NONBLOCK);
+    if fd < 0 { return e.throw(c"Could not create the terminal subprocess") as jlong; }
     ((**env).SetIntArrayRegion.unwrap())(env, process_id, 0, 1, &pid);
-    fd
+    transport::register(OwnedFd::from_raw_fd(fd), wake)
 }
 
 #[no_mangle]
-pub unsafe extern "system" fn Java_com_termux_terminal_JNI_setPtyWindowSize(
-    _: *mut JNIEnv, _: jclass, fd: jint, rows: jint, columns: jint, width: jint, height: jint,
+pub extern "system" fn Java_com_termux_terminal_JNI_setPtyWindowSize(
+    _: *mut JNIEnv, _: jclass, id: jlong, rows: jint, columns: jint, width: jint, height: jint,
 ) {
-    pty::zhiyu_set_pty_window_size(fd, rows, columns, width, height);
+    if let Some(s) = transport::session(id) { s.resize(rows, columns, width, height); }
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_termux_terminal_JNI_ptyRead(
+    env: *mut JNIEnv, _: jclass, id: jlong, output: jbyteArray,
+) -> jint {
+    let Some(s) = transport::session(id) else { return -1; };
+    let mut buf = [0u8; 4096];
+    let len = Env(env).len(output).min(buf.len());
+    // Blocking poll must never pin the VM's array.
+    let Ok(n) = s.read(&mut buf[..len]) else { return -1; };
+    if n == 0 { return -1; }
+    ((**env).SetByteArrayRegion.unwrap())(env, output, 0, n as jint, buf.as_ptr().cast());
+    n as jint
+}
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_termux_terminal_JNI_ptyWrite(
+    env: *mut JNIEnv, _: jclass, id: jlong, input: jbyteArray, offset: jint, count: jint,
+) -> jboolean {
+    let Some(s) = transport::session(id) else { return 0; };
+    if offset < 0 || count <= 0 || count as usize > transport::MAX_INPUT
+        || offset as usize + count as usize > Env(env).len(input) { return 0; }
+    let mut small = [0u8; 256];
+    let mut large = Vec::new();
+    let len = count as usize;
+    let buf = if len <= small.len() { &mut small[..len] } else {
+        if large.try_reserve_exact(len).is_err() { return 0; }
+        large.resize(len, 0u8);
+        large.as_mut_slice()
+    };
+    ((**env).GetByteArrayRegion.unwrap())(env, input, offset, count, buf.as_mut_ptr().cast());
+    if ((**env).ExceptionCheck.unwrap())(env) != 0 { return 0; }
+    s.enqueue(buf) as jboolean
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_termux_terminal_JNI_ptyFinish(_: *mut JNIEnv, _: jclass, id: jlong) {
+    if let Some(s) = transport::session(id) { s.finish(); }
 }
 
 #[no_mangle]
@@ -130,10 +171,10 @@ pub unsafe extern "system" fn Java_com_termux_terminal_JNI_waitFor(
 }
 
 #[no_mangle]
-pub unsafe extern "system" fn Java_com_termux_terminal_JNI_close(
-    _: *mut JNIEnv, _: jclass, fd: jint,
+pub extern "system" fn Java_com_termux_terminal_JNI_close(
+    _: *mut JNIEnv, _: jclass, id: jlong,
 ) {
-    pty::zhiyu_close(fd);
+    transport::close(id);
 }
 
 #[no_mangle]
@@ -235,9 +276,10 @@ pub unsafe extern "system" fn Java_com_termux_terminal_JNI_termcap(
 
 #[no_mangle]
 pub unsafe extern "system" fn Java_com_termux_terminal_JNI_encodeInput(
-    env: *mut JNIEnv, _: jclass, escape: jboolean, point: jint, output: jbyteArray,
+    env: *mut JNIEnv, _: jclass, escape: jboolean, point: jint, control: jboolean,
+    physical: jboolean, output: jbyteArray,
 ) -> jint {
-    let Some(ch) = char::from_u32(point as u32) else { return -1; };
+    let Some(ch) = crate::keys::input(point, control != 0, physical != 0) else { return -1; };
     let mut bytes = [0x1b; 5];
     let offset = usize::from(escape != 0);
     let len = offset + ch.encode_utf8(&mut bytes[offset..]).len();

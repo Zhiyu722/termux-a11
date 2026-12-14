@@ -13,20 +13,21 @@ final class JNI {
      * Create a subprocess. Differs from {@link ProcessBuilder} in that a pseudoterminal is used to communicate with the
      * subprocess.
      * <p/>
-     * Callers are responsible for calling {@link #close(int)} on the returned file descriptor.
+     * Callers are responsible for calling {@link #close(long)} on the returned session handle.
      *
      * @param cmd       The command to execute
      * @param cwd       The current working directory for the executed command
      * @param args      An array of arguments to the command
      * @param envVars   An array of strings of the form "VAR=value" to be added to the environment of the process
      * @param processId A one-element array to which the process ID of the started process will be written.
-     * @return the file descriptor resulting from opening /dev/ptmx master device. The sub process will have opened the
-     * slave device counterpart (/dev/pts/$N) and have it as stdint, stdout and stderr.
+     * @return an opaque handle to the Rust PTY. Only the child uses the slave as stdin/stdout/stderr.
      */
-    public static native int createSubprocess(String cmd, String cwd, String[] args, String[] envVars, int[] processId, int rows, int columns, int cellWidth, int cellHeight);
+    static native long createSubprocess(String cmd, String cwd, String[] args, String[] envVars, int[] processId, int rows, int columns, int cellWidth, int cellHeight);
 
-    /** Set the window size for a given pty, which allows connected programs to learn how large their screen is. */
-    public static native void setPtyWindowSize(int fd, int rows, int cols, int cellWidth, int cellHeight);
+    static native void setPtyWindowSize(long handle, int rows, int cols, int cellWidth, int cellHeight);
+    static native int ptyRead(long handle, byte[] output);
+    static native boolean ptyWrite(long handle, byte[] input, int offset, int count);
+    static native void ptyFinish(long handle);
 
     /**
      * Causes the calling thread to wait for the process associated with the receiver to finish executing.
@@ -35,8 +36,8 @@ final class JNI {
      */
     public static native int waitFor(int processId);
 
-    /** Close a file descriptor through the close(2) system call. */
-    public static native void close(int fileDescriptor);
+    /** Release the PTY once pending operations have finished. */
+    static native void close(long handle);
 
     static native String keyCode(int keyCode, int mode, boolean cursor, boolean keypad);
 
@@ -47,7 +48,7 @@ final class JNI {
 
     static native byte[] paste(String input, boolean bracketed);
 
-    static native int encodeInput(boolean escape, int point, byte[] output);
+    static native int encodeInput(boolean escape, int point, boolean control, boolean physical, byte[] output);
 
     static native long decodeUtf8(int state, byte[] input, int offset, int count, int[] output);
 

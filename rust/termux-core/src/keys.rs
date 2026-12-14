@@ -4,6 +4,34 @@ const CTRL: u32 = 1 << 30;
 const SHIFT: u32 = 1 << 29;
 const NUM_LOCK: u32 = 1 << 28;
 
+/// Translate only committed characters. IME composition belongs to Android.
+pub fn input(point: i32, control: bool, physical: bool) -> Option<char> {
+    let mut ch = char::from_u32(point as u32)?;
+    if control {
+        ch = match ch {
+            'a'..='z' | 'A'..='Z' => (ch as u8 & 0x1f) as char,
+            ' ' | '2' => '\0',
+            '[' | '3' => '\x1b',
+            '\\' | '4' => '\x1c',
+            ']' | '5' => '\x1d',
+            '^' | '6' => '\x1e',
+            '_' | '7' | '/' => '\x1f',
+            '8' => '\x7f',
+            other => other,
+        };
+    }
+    // Some Bluetooth keyboards send modifier letters for these ASCII keys.
+    if physical {
+        ch = match ch {
+            '\u{02dc}' => '~',
+            '\u{02cb}' => '\x60',
+            '\u{02c6}' => '^',
+            other => other,
+        };
+    }
+    Some(ch)
+}
+
 // android.view.KeyEvent keyCode values, checked against the SDK by the Java tests.
 const UP: i32 = 19;
 const DOWN: i32 = 20;
