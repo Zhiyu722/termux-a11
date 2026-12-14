@@ -2,8 +2,12 @@
 
 本仓库基于官方 [termux/termux-app](https://github.com/termux/termux-app) 的 `master` 分支（含 `v0.119.0-beta.3` 之后的全部上游修复），在其之上叠加下列定制改动。
 
-- 版本：`versionCode 1026` / `versionName 0.119.0-beta.3-a11.3`
-- 说明：`versionCode` 为 `1026`，高于官方 `v0.119.0-beta.3` 的 `1022`，因此可以直接覆盖安装到官方 beta 版之上（签名均为上游 `testkey` debug 签名）。
+## a11.6 · Rust 终端核心
+
+- 包名为 `com.zhiyu.termux`，与原版 Termux 并存。ARM64 预发布包与 a11.5 的调试签名一致。
+- 终端解析、屏幕缓冲、键盘编码、子进程和伪终端读写使用 Rust。Android 界面、绘图和输入法继续使用 Java。
+- 启动时先显示界面，首次打开侧栏再加载控件。保留中文输入、两排功能键和 Coolapk@Zhiyu722 欢迎信息。
+- 输入在后台写入终端，每个会话最多排队 16 MiB。超过限制会提示并拒绝整次写入。
 
 ## 相对官方 v0.119.0-beta.3 / v0.118.0 的改动
 
@@ -31,17 +35,9 @@
   还能授权 Android 12+ 上 USB OTG 等可移动卷（`/mnt/media_rw/XXXX-XXXX`）。
 - `TermuxActivity.requestStoragePermission()` 调用处传 `true`，即 Android 11+ 优先申请「所有文件访问」。
 
-### 3. 默认 apt 源改为清华 TUNA 镜像
+### 3. 独立软件包目录
 
-`app/src/main/java/com/termux/app/TermuxInstaller.java`
-
-- bootstrap 解包完成、`$PREFIX` 就绪后，写入 `$PREFIX/etc/apt/sources.list`：
-
-  ```
-  deb https://mirrors.tuna.tsinghua.edu.cn/termux/apt/termux-main stable main
-  ```
-
-- 仅在全新安装 / 重装 bootstrap 时写入；用户之后用 `termux-change-repo` 或手工编辑不会被覆盖。
+内置环境按 `/data/data/com.zhiyu.termux/files/usr` 构建。首次安装时，`TermuxInstaller` 在 `$PREFIX/etc/apt/sources.list` 写入说明。使用 `pkg install` 前需配置为此路径构建的软件源。
 
 ### 4. 新增「保持屏幕常亮」设置项
 
@@ -54,7 +50,7 @@
 
 ### 5. 版本号
 
-`app/build.gradle`：`versionCode 1026` / `versionName "0.119.0-beta.3-a11.3"`。
+`app/build.gradle`：`versionCode 1029` / `versionName "0.119.0-beta.3-a11.6"`。
 
 ### 6. bootstrap 变体版本区间校验（移植自 beta 分支 `46cd5143`）
 
@@ -114,7 +110,7 @@ cached-app freezer / phantom process killer 冻住或杀掉，会话里的项目
     用户仍可从通知栏手动释放锁。
   - `actionAcquireWakeLock()` 拆成 `acquireWakeLocks(boolean requestBatteryOptimizationWhitelist)`，
     供手动/自动两条路径复用。
-- 版本 `versionCode 1026` / `versionName 0.119.0-beta.3-a11.3`。
+- 版本 `versionCode 1029` / `versionName 0.119.0-beta.3-a11.3`。
 
 > 仍有系统层限制：Android 12+ 的 phantom process killer、厂商「后台高耗电/自启动」管理不在
 > app 权限内。测试机若仍被杀，请在系统设置里同时放行「自启动」「后台高耗电/允许后台活动」，
@@ -131,9 +127,4 @@ cached-app freezer / phantom process killer 冻住或杀掉，会话里的项目
 
 ## 构建
 
-推送到 `master` 自动触发 `.github/workflows/debug_build.yml`，产物：
-
-- `termux-app_v0.119.0-beta.3-a11.2+<sha>-apt-android-7-github-debug_{arm64-v8a,armeabi-v7a,x86,x86_64,universal}.apk`
-- `termux-app_v0.119.0-beta.3-a11.2+<sha>-apt-android-5-github-debug_*.apk`（Android 5/6 专用）
-
-Android 7+ 设备请装 `apt-android-7` 的 `universal`（不确定架构时）或对应架构包；Android 5/6 装 `apt-android-5`。
+[GitHub Actions](.github/workflows/zhiyu_build.yml) 运行 Rust 和 Java 测试，检查 ARM64 原生库的 JNI 接口，再上传 `termux-zhiyu-arm64-apk`。从 [Releases](https://github.com/Zhiyu722/termux-a11/releases) 可以下载已发布的 APK。

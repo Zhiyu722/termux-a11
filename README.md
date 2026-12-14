@@ -4,12 +4,10 @@
 >
 > 1. **修复 Android 11+ 无法访问 `/sdcard`**：首次启动时自动申请存储权限（Android 11+ 直接申请「所有文件访问权限」`MANAGE_EXTERNAL_STORAGE`），不再需要用户手动执行 `termux-setup-storage`，`ls /sdcard` 不再报 `Permission denied`。
 > 2. **移植 `v0.119.0-beta.3` 的存储权限新逻辑**：`PermissionUtils.checkAndRequestLegacyOrManageExternalStoragePermission()` 新增 `prioritizeManageExternalStoragePermission` 参数，在 Android 11+ 优先申请 `MANAGE_EXTERNAL_STORAGE`，修复 Android 14 上只弹「照片/音乐/视频」细粒度授权、拿不到 `/sdcard` 读写的问题，并且顺带支持 USB OTG 等外部卷。
-> 3. **默认 apt 源改为清华 TUNA 镜像**：bootstrap 安装完成后写入
->    `deb https://mirrors.tuna.tsinghua.edu.cn/termux/apt/termux-main stable main`
->    到 `$PREFIX/etc/apt/sources.list`，国内用户装完即可直接 `pkg install`（之后用 `termux-change-repo` 或手动编辑仍然可以换成别的源，不会被覆盖）。
+> 3. **独立软件包目录**。内置 Bash 和基础工具使用 `/data/data/com.zhiyu.termux/files/usr`。安装其他软件包前，需要在 `$PREFIX/etc/apt/sources.list` 配置为此目录构建的软件源。原版 Termux 镜像中的程序依赖不同的安装路径。
 > 4. **新增「保持屏幕常亮」开关**：设置 → Termux → 终端视图 → *Keep Screen On*，也可长按终端通过右键菜单开关，跑编译/服务器时不再自动息屏。
->
-其余定制包括独立包名 com.zhiyu.termux、私有 Bash 环境、Coolapk@Zhiyu722 欢迎信息、蓝牙键盘中文输入和两排功能键。可以和原版 Termux 并存。
+
+包名为 `com.zhiyu.termux`，可以和原版 Termux 并存。保留 Coolapk@Zhiyu722 欢迎信息、蓝牙键盘中文输入和两排功能键。
 
 [Rust 终端核心](rust/README.md) 处理终端解析、屏幕缓冲、键盘编码和子进程读写。Android 端保留原有界面、绘制和输入法接口。启动时先显示界面，首次打开侧栏时再创建侧栏控件。
 
