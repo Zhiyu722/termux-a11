@@ -1,9 +1,9 @@
 # 变更说明（本仓库：Zhiyu722/termux-a11）
 
-## a11.8 · 修复 dpkg-perl 缺少 clang
+## a11.8 · 修复 bootstrap 中 dpkg-perl 未满足依赖
 
-- 当前 Termux 仓库的 dpkg-perl 依赖 clang；自定义 bootstrap 现在将 clang 一起预装，避免首次执行 apt 或 pkg 时出现未满足依赖。
-- 更新 Actions bootstrap 缓存键，确保不会复用旧的缺少 clang 的压缩包。
+- 自定义 bootstrap 不再安装可选的 dpkg-perl / dpkg-scanpackages 仓库索引工具，避免它们引入未安装的 clang 依赖和完整编译工具链。
+- GitHub Actions 增加 bootstrap 包状态检查，防止这两个可选包再次以“已安装”状态进入 APK。
 
 ## a11.7 · 加快首次启动与 bootstrap 安装
 

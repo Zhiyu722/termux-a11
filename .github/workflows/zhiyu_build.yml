@@ -64,7 +64,7 @@ jobs:
         id: bootstrap
         with:
           path: custom-bootstrap
-          key: zhiyu-aarch64-bootstrap-a70dd85-libcurl-clang-v3
+          key: zhiyu-aarch64-bootstrap-a70dd85-libcurl-no-dpkg-perl-v4
       - name: Build matching private-prefix bootstrap
         if: steps.bootstrap.outputs.cache-hit != 'true'
         run: ./scripts/build-actions-bootstrap.sh
@@ -72,9 +72,11 @@ jobs:
         if: steps.bootstrap.outputs.cache-hit != 'true'
         with:
           path: custom-bootstrap
-          key: zhiyu-aarch64-bootstrap-a70dd85-libcurl-clang-v3
+          key: zhiyu-aarch64-bootstrap-a70dd85-libcurl-no-dpkg-perl-v4
       - name: Prepare private-prefix scripts and welcome message
         run: python3 scripts/prepare-custom-bootstrap.py
+      - name: Check private-prefix bootstrap package set
+        run: python3 scripts/check-custom-bootstrap.py
       - uses: actions/upload-artifact@v4
         with:
           name: zhiyu-bootstrap-arm64

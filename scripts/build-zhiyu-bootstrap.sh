@@ -19,6 +19,15 @@ p.write_text(s)
 p = Path('scripts/build-bootstraps.sh')
 s = p.read_text().replace('TERMUX_PACKAGES_DIRECTORY="/home/builder/termux-packages"', 'TERMUX_PACKAGES_DIRECTORY="$TERMUX_SCRIPTDIR"')
 s = s.replace('\t\ttermux_step_handle_buildarch', '\t\t: # One architecture only; do not move host /data/data')
+needle = '\tfor deb in *.deb; do\n'
+addition = ('\t\t# Exclude optional indexing tools that require the full clang toolchain.\n'
+            '\t\tif [[ "$deb" == dpkg-perl_* || "$deb" == dpkg-scanpackages_* ]]; then\n'
+            '\t\t\tcontinue\n'
+            '\t\tfi\n')
+if s.count(needle) != 1:
+    raise SystemExit('Expected a single bootstrap deb extraction loop')
+if addition not in s:
+    s = s.replace(needle, needle + addition, 1)
 p.write_text(s)
 p = Path('scripts/build/termux_step_handle_buildarch.sh')
 p.write_text('termux_step_handle_buildarch() { :; }\n')
@@ -32,7 +41,7 @@ export TERMUX_ON_DEVICE_BUILD=false
 export TERMUX_JAVA_HOME="${TERMUX_JAVA_HOME:-/usr/lib/jvm/java-17-openjdk-arm64}"
 export TERMUX_HOST_LLVM_MAJOR_VERSION=21
 export TMPDIR="${TMPDIR:-/tmp}"
-./scripts/build-bootstraps.sh --architectures aarch64 --add curl,bzip2,xz-utils,clang
+./scripts/build-bootstraps.sh --architectures aarch64 --add curl,bzip2,xz-utils
 mkdir -p ../custom-bootstrap
 cp bootstrap-aarch64.zip ../custom-bootstrap/
 printf '%s\n' com.zhiyu.termux > ../custom-bootstrap/package-name.txt

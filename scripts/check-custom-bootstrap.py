@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Reject optional dpkg tools that make the app bootstrap inconsistent."""
+
+import re
+import sys
+from pathlib import Path
+from zipfile import ZipFile
+
+
+def check_bootstrap(path: Path) -> None:
+    with ZipFile(path) as archive:
+        status = archive.read("var/lib/dpkg/status").decode("utf-8")
+
+    packages = {}
+    for paragraph in re.split(r"\n[ \t]*\n", status.strip()):
+        fields = {}
+        current = None
+        for line in paragraph.splitlines():
+            if line[:1].isspace() and current is not None:
+                fields[current] += " " + line.strip()
+            else:
+                current, separator, value = line.partition(":")
+                if not separator:
+                    raise ValueError(f"Malformed package status line: {line!r}")
+                fields[current] = value.strip()
+        name = fields.get("Package")
+        if not name or name in packages:
+            raise ValueError(f"Missing or duplicate package name: {name!r}")
+        packages[name] = fields
+
+    for name in ("dpkg", "bash", "termux-tools"):
+        if packages.get(name, {}).get("Status") != "install ok installed":
+            raise ValueError(f"Required bootstrap package is not installed: {name}")
+
+    excluded = {"dpkg-perl", "dpkg-scanpackages"}
+    present = excluded.intersection(packages)
+    if present:
+        raise ValueError(f"Optional package-indexing tools in bootstrap: {sorted(present)}")
+
+    for name, fields in packages.items():
+        for field in ("Depends", "Pre-Depends"):
+            for dependency in fields.get(field, "").split(","):
+                alternatives = {
+                    item.strip().split()[0].split(":")[0]
+                    for item in dependency.split("|") if item.strip()
+                }
+                if alternatives and alternatives.issubset(excluded):
+                    raise ValueError(f"{name} still requires an excluded tool: {dependency.strip()}")
+
+    print(f"Checked {path}: {len(packages)} packages; optional dpkg indexing tools are absent")
+
+
+if __name__ == "__main__":
+    check_bootstrap(Path(sys.argv[1]) if len(sys.argv) > 1
+                    else Path("custom-bootstrap/bootstrap-aarch64.zip"))

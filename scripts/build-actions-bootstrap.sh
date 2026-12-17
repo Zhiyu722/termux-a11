@@ -29,8 +29,19 @@ addition=('\t# Use a mirror for Maven Central to avoid transient HTTP 429 respon
 if needle not in s:
     raise SystemExit('Expected termux-am post-source hook was not found')
 p.write_text(s.replace(needle, needle + addition, 1))
+p=Path('scripts/build-bootstraps.sh')
+s=p.read_text()
+needle='\tfor deb in *.deb; do\n'
+addition=('\t\t# These optional package-indexing tools pull in the full clang toolchain.\n'
+          '\t\tif [[ "$deb" == dpkg-perl_* || "$deb" == dpkg-scanpackages_* ]]; then\n'
+          '\t\t\techo "[*] Skipping optional package $deb from the app bootstrap..."\n'
+          '\t\t\tcontinue\n'
+          '\t\tfi\n')
+if s.count(needle) != 1:
+    raise SystemExit('Expected a single bootstrap deb extraction loop')
+p.write_text(s.replace(needle, needle + addition, 1))
 PATCH
-./scripts/run-docker.sh ./scripts/build-bootstraps.sh --architectures aarch64 --add clang
+./scripts/run-docker.sh ./scripts/build-bootstraps.sh --architectures aarch64
 mkdir -p ../custom-bootstrap
 cp output/bootstrap-aarch64.zip ../custom-bootstrap/
 printf '%s\n' com.zhiyu.termux > ../custom-bootstrap/package-name.txt
