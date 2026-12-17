@@ -1,5 +1,11 @@
 # 变更说明（本仓库：Zhiyu722/termux-a11）
 
+## a11.7 · 加快首次启动与 bootstrap 安装
+
+- 内置 bootstrap 压缩包改为从 native 内存直接流式读取，避免安装时先复制约 110 MB 到 Java 堆，降低启动期间的内存峰值和垃圾回收停顿。
+- 解压读取缓冲区和目标文件写入缓冲区扩大到 64 KiB，减少小块 I/O 调用。
+- GitHub Actions 增加 app:testDebugUnitTest，覆盖新的 bootstrap 流式读取测试。
+
 本仓库基于官方 [termux/termux-app](https://github.com/termux/termux-app) 的 `master` 分支（含 `v0.119.0-beta.3` 之后的全部上游修复），在其之上叠加下列定制改动。
 
 ## a11.6 · Rust 终端核心

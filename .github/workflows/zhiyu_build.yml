@@ -112,7 +112,7 @@ jobs:
         env:
           TERMUX_CUSTOM_BOOTSTRAP_DIR: ${{ github.workspace }}/custom-bootstrap
           TERMUX_SPLIT_APKS_FOR_DEBUG_BUILDS: '0'
-        run: ./gradlew :terminal-emulator:testDebugUnitTest :app:assembleDebug --stacktrace
+        run: ./gradlew :terminal-emulator:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug --stacktrace
       - name: Verify ARM64 terminal library and JNI exports inside the APK
         run: python3 scripts/check-terminal-apk.py app/build/outputs/apk/debug/*.apk
       - uses: actions/upload-artifact@v4
