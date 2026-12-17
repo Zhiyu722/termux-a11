@@ -64,7 +64,7 @@ jobs:
         id: bootstrap
         with:
           path: custom-bootstrap
-          key: zhiyu-aarch64-bootstrap-a70dd85-libcurl-no-dpkg-perl-v4
+          key: zhiyu-aarch64-bootstrap-a70dd85-libcurl-no-dpkg-perl-gnu-iconv-v5
       - name: Build matching private-prefix bootstrap
         if: steps.bootstrap.outputs.cache-hit != 'true'
         run: ./scripts/build-actions-bootstrap.sh
@@ -72,7 +72,7 @@ jobs:
         if: steps.bootstrap.outputs.cache-hit != 'true'
         with:
           path: custom-bootstrap
-          key: zhiyu-aarch64-bootstrap-a70dd85-libcurl-no-dpkg-perl-v4
+          key: zhiyu-aarch64-bootstrap-a70dd85-libcurl-no-dpkg-perl-gnu-iconv-v5
       - name: Prepare private-prefix scripts and welcome message
         run: python3 scripts/prepare-custom-bootstrap.py
       - name: Check private-prefix bootstrap package set

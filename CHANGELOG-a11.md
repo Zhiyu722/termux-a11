@@ -1,5 +1,10 @@
 # 变更说明（本仓库：Zhiyu722/termux-a11）
 
+## a11.9 · 修复 dpkg 依赖并兼容已有安装
+
+- bootstrap 不再带入依赖 clang 的可选 dpkg 索引工具；旧安装会在首次启动时自动移除损坏的可选包。
+- 遇到 kernel.org 下载 libiconv 超时后，bootstrap 构建改用 GNU 官方下载源，并保留上游 SHA256 校验。
+
 ## a11.8 · 修复 bootstrap 中 dpkg-perl 未满足依赖
 
 - 自定义 bootstrap 不再安装可选的 dpkg-perl / dpkg-scanpackages 仓库索引工具，避免它们引入未安装的 clang 依赖和完整编译工具链。

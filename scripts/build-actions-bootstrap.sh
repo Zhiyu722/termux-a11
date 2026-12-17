@@ -29,6 +29,13 @@ addition=('\t# Use a mirror for Maven Central to avoid transient HTTP 429 respon
 if needle not in s:
     raise SystemExit('Expected termux-am post-source hook was not found')
 p.write_text(s.replace(needle, needle + addition, 1))
+p=Path('packages/libiconv/build.sh')
+s=p.read_text()
+old='https://mirrors.kernel.org/gnu/libiconv/libiconv-$TERMUX_PKG_VERSION.tar.gz'
+new='https://ftp.gnu.org/gnu/libiconv/libiconv-$TERMUX_PKG_VERSION.tar.gz'
+if old not in s:
+    raise SystemExit('Expected libiconv source URL was not found')
+p.write_text(s.replace(old, new, 1))
 p=Path('scripts/build-bootstraps.sh')
 s=p.read_text()
 needle='\tfor deb in *.deb; do\n'

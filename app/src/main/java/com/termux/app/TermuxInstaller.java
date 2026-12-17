@@ -20,6 +20,9 @@ import com.termux.shared.logger.Logger;
 import com.termux.shared.markdown.MarkdownUtils;
 import com.termux.shared.errors.Error;
 import com.termux.shared.android.PackageUtils;
+import com.termux.shared.shell.command.ExecutionCommand;
+import com.termux.shared.shell.command.ExecutionCommand.Runner;
+import com.termux.shared.shell.command.runner.app.AppShell;
 import com.termux.shared.termux.TermuxConstants;
 import com.termux.shared.termux.TermuxBootstrap;
 import com.termux.shared.termux.TermuxUtils;
@@ -146,6 +149,106 @@ final class TermuxInstaller {
         Os.rename(temporary.getPath(), file.getPath());
     }
 
+    /** Remove optional package-indexing tools from older bootstraps when their clang dependency is absent. */
+    private static void repairBrokenDpkgIndexPackages(Activity activity, Runnable whenDone) {
+        File marker = new File(TERMUX_PREFIX_DIR, "etc/.zhiyu-dpkg-index-repair-v1");
+        if (marker.exists()) {
+            whenDone.run();
+            return;
+        }
+
+        File statusFile = new File(TERMUX_PREFIX_DIR, "var/lib/dpkg/status");
+        try {
+            String status;
+            try (InputStream input = new FileInputStream(statusFile)) {
+                status = new String(readBootstrapText(input), StandardCharsets.UTF_8);
+            }
+            boolean hasDpkgPerl = isPackageInstalled(status, "dpkg-perl");
+            boolean hasDpkgScanpackages = isPackageInstalled(status, "dpkg-scanpackages");
+            boolean hasClang = isPackageInstalled(status, "clang");
+            boolean broken = (hasDpkgPerl && !hasClang) || (hasDpkgScanpackages && !hasDpkgPerl);
+            if (!broken) {
+                marker.createNewFile();
+                whenDone.run();
+                return;
+            }
+
+            List<String> packagesToRemove = new ArrayList<>(2);
+            if (hasDpkgScanpackages) packagesToRemove.add("dpkg-scanpackages");
+            if (hasDpkgPerl) packagesToRemove.add("dpkg-perl");
+            StringBuilder manualCommand = new StringBuilder("dpkg --force-depends --remove");
+            for (String packageName : packagesToRemove) manualCommand.append(' ').append(packageName);
+            String manualCommandText = manualCommand.toString();
+            Logger.logInfo(LOG_TAG, "Removing optional dpkg index packages with missing dependencies: " + packagesToRemove);
+            ProgressDialog progress = ProgressDialog.show(activity, null,
+                activity.getString(R.string.bootstrap_repair_optional_packages_body), true, false);
+            new Thread(() -> {
+                String failure = null;
+                try {
+                    String[] arguments = new String[packagesToRemove.size() + 2];
+                    arguments[0] = "--force-depends";
+                    arguments[1] = "--remove";
+                    for (int i = 0; i < packagesToRemove.size(); i++)
+                        arguments[i + 2] = packagesToRemove.get(i);
+                    ExecutionCommand command = new ExecutionCommand(-1,
+                        TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/dpkg", arguments, null,
+                        TermuxConstants.TERMUX_HOME_DIR_PATH, Runner.APP_SHELL.getName(), false);
+                    command.setShellCommandShellEnvironment = true;
+                    AppShell appShell = AppShell.execute(activity, command, null,
+                        new TermuxShellEnvironment(), null, true);
+                    if (appShell == null || !Integer.valueOf(0).equals(command.resultData.exitCode))
+                        throw new IOException("dpkg exited with code " + command.resultData.exitCode);
+
+                    String updatedStatus;
+                    try (InputStream input = new FileInputStream(statusFile)) {
+                        updatedStatus = new String(readBootstrapText(input), StandardCharsets.UTF_8);
+                    }
+                    if (isPackageInstalled(updatedStatus, "dpkg-perl") ||
+                        isPackageInstalled(updatedStatus, "dpkg-scanpackages"))
+                        throw new IOException("dpkg still reports an optional package as installed");
+                    if (!marker.createNewFile() && !marker.exists())
+                        throw new IOException("could not create package repair marker");
+                } catch (Exception e) {
+                    failure = e.getMessage() == null ? e.toString() : e.getMessage();
+                    Logger.logErrorExtended(LOG_TAG, "Could not repair optional dpkg index packages: " + e);
+                }
+
+                final String finalFailure = failure;
+                activity.runOnUiThread(() -> {
+                    if (activity.isFinishing() || activity.isDestroyed()) return;
+                    progress.dismiss();
+                    if (finalFailure == null) {
+                        whenDone.run();
+                    } else {
+                        new AlertDialog.Builder(activity)
+                            .setTitle(R.string.bootstrap_error_title)
+                            .setMessage(activity.getString(R.string.bootstrap_repair_optional_packages_failed,
+                                finalFailure, manualCommandText))
+                            .setPositiveButton(android.R.string.ok, (dialog, which) -> whenDone.run())
+                            .setCancelable(false)
+                            .show();
+                    }
+                });
+            }, "zhiyu-dpkg-index-repair").start();
+        } catch (Exception e) {
+            Logger.logErrorExtended(LOG_TAG, "Could not inspect dpkg package status: " + e);
+            whenDone.run();
+        }
+    }
+
+    private static boolean isPackageInstalled(String status, String packageName) {
+        for (String paragraph : status.split("\\n[ \\t]*\\n")) {
+            String name = null;
+            String state = null;
+            for (String line : paragraph.split("\\n")) {
+                if (line.startsWith("Package: ")) name = line.substring("Package: ".length()).trim();
+                else if (line.startsWith("Status: ")) state = line.substring("Status: ".length()).trim();
+            }
+            if (packageName.equals(name)) return "install ok installed".equals(state);
+        }
+        return false;
+    }
+
     /** Performs bootstrap setup if necessary. */
     static void setupBootstrapIfNeeded(final Activity activity, final Runnable whenDone) {
         String bootstrapErrorMessage;
@@ -208,7 +311,7 @@ final class TermuxInstaller {
                         "Could not repair bootstrap scripts: " + e);
                     return;
                 }
-                whenDone.run();
+                repairBrokenDpkgIndexPackages(activity, whenDone);
                 return;
             }
         } else if (FileUtils.fileExists(TERMUX_PREFIX_DIR_PATH, false)) {

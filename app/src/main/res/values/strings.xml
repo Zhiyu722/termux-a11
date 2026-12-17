@@ -27,6 +27,8 @@
 
     <!-- Termux Bootstrap Packages Installation -->
     <string name="bootstrap_installer_body">Installing bootstrap packages…</string>
+    <string name="bootstrap_repair_optional_packages_body">Repairing package metadata…</string>
+    <string name="bootstrap_repair_optional_packages_failed">Could not automatically remove the optional dpkg index packages (%1$s). In the terminal, run: %2$s</string>
     <string name="bootstrap_error_title">Unable to install bootstrap</string>
     <string name="bootstrap_error_body">&TERMUX_APP_NAME; was unable to install the bootstrap packages.</string>
     <string name="bootstrap_error_abort">Abort</string>
