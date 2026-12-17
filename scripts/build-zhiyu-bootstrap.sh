@@ -32,7 +32,7 @@ export TERMUX_ON_DEVICE_BUILD=false
 export TERMUX_JAVA_HOME="${TERMUX_JAVA_HOME:-/usr/lib/jvm/java-17-openjdk-arm64}"
 export TERMUX_HOST_LLVM_MAJOR_VERSION=21
 export TMPDIR="${TMPDIR:-/tmp}"
-./scripts/build-bootstraps.sh --architectures aarch64 --add curl,bzip2,xz-utils
+./scripts/build-bootstraps.sh --architectures aarch64 --add curl,bzip2,xz-utils,clang
 mkdir -p ../custom-bootstrap
 cp bootstrap-aarch64.zip ../custom-bootstrap/
 printf '%s\n' com.zhiyu.termux > ../custom-bootstrap/package-name.txt

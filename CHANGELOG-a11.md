@@ -1,5 +1,10 @@
 # 变更说明（本仓库：Zhiyu722/termux-a11）
 
+## a11.8 · 修复 dpkg-perl 缺少 clang
+
+- 当前 Termux 仓库的 dpkg-perl 依赖 clang；自定义 bootstrap 现在将 clang 一起预装，避免首次执行 apt 或 pkg 时出现未满足依赖。
+- 更新 Actions bootstrap 缓存键，确保不会复用旧的缺少 clang 的压缩包。
+
 ## a11.7 · 加快首次启动与 bootstrap 安装
 
 - 内置 bootstrap 压缩包改为从 native 内存直接流式读取，避免安装时先复制约 110 MB 到 Java 堆，降低启动期间的内存峰值和垃圾回收停顿。

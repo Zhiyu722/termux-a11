@@ -30,7 +30,7 @@ if needle not in s:
     raise SystemExit('Expected termux-am post-source hook was not found')
 p.write_text(s.replace(needle, needle + addition, 1))
 PATCH
-./scripts/run-docker.sh ./scripts/build-bootstraps.sh --architectures aarch64
+./scripts/run-docker.sh ./scripts/build-bootstraps.sh --architectures aarch64 --add clang
 mkdir -p ../custom-bootstrap
 cp output/bootstrap-aarch64.zip ../custom-bootstrap/
 printf '%s\n' com.zhiyu.termux > ../custom-bootstrap/package-name.txt
