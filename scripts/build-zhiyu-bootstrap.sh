@@ -38,6 +38,13 @@ new = 'https://ftp.gnu.org/gnu/libiconv/libiconv-$TERMUX_PKG_VERSION.tar.gz'
 if old not in s:
     raise SystemExit('Expected libiconv source URL was not found')
 p.write_text(s.replace(old, new, 1))
+p = Path('packages/bash/build.sh')
+s = p.read_text()
+old = 'https://mirrors.kernel.org/gnu/bash/bash-${TERMUX_PKG_VERSION%.*}.tar.gz'
+new = 'https://ftp.gnu.org/gnu/bash/bash-${TERMUX_PKG_VERSION%.*}.tar.gz'
+if old not in s:
+    raise SystemExit('Expected bash source URL was not found')
+p.write_text(s.replace(old, new, 1))
 PY
 # Build directly on this host; Docker and CI are not used.
 : "${NDK:?Set NDK to the local Android NDK directory}"
