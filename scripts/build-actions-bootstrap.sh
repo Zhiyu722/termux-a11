@@ -54,6 +54,22 @@ addition=('\t\t# These optional package-indexing tools pull in the full clang to
 if s.count(needle) != 1:
     raise SystemExit('Expected a single bootstrap deb extraction loop')
 p.write_text(s.replace(needle, needle + addition, 1))
+# Route GNU archives through the China mirror while keeping upstream pinned hashes.
+import re
+rewritten_urls = 0
+for package_script in Path('packages').glob('*/build.sh'):
+    package_text = package_script.read_text()
+    package_text, count = re.subn(
+        r'https?://(?:mirrors\.kernel\.org|ftp\.gnu\.org|ftpmirror\.gnu\.org)/gnu/',
+        'https://mirrors.tuna.tsinghua.edu.cn/gnu/',
+        package_text,
+    )
+    if count:
+        package_script.write_text(package_text)
+        rewritten_urls += count
+if rewritten_urls == 0:
+    raise SystemExit('No GNU source URLs were rewritten; pinned package source layout changed')
+print(f'Redirected {rewritten_urls} GNU source URL(s) to the Tsinghua mirror')
 PATCH
 ./scripts/run-docker.sh ./scripts/build-bootstraps.sh --architectures aarch64
 mkdir -p ../custom-bootstrap
