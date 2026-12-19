@@ -101,8 +101,10 @@ final class TermuxUpdateChecker {
         try {
             Uri uri = Uri.parse(value);
             String path = uri.getPath();
-            return "https".equalsIgnoreCase(uri.getScheme()) &&
-                "gitee.com".equalsIgnoreCase(uri.getHost()) && path != null &&
+            String host = uri.getHost();
+            boolean allowedHost = "gitee.com".equalsIgnoreCase(host) ||
+                "github.com".equalsIgnoreCase(host);
+            return "https".equalsIgnoreCase(uri.getScheme()) && allowedHost && path != null &&
                 path.toLowerCase(Locale.US).startsWith("/zhiyu722/termux-a11/releases/download/");
         } catch (Exception ignored) {
             return false;
