@@ -78,7 +78,41 @@ final class TermuxInstaller {
     /** Standard Termux repositories contain binaries for com.termux, not this private prefix. */
     private static final String DEFAULT_APT_SOURCES_LIST =
         "# com.zhiyu.termux requires packages built for /data/data/com.zhiyu.termux/files/usr.\n" +
-        "# Configure a matching custom repository here; standard Termux mirrors are incompatible.\n";
+        "# The dpkg compatibility wrapper translates official package archive paths.\n";
+
+    /** Install the apt/dpkg path translation used by renamed application builds. */
+    private static void installDpkgPrivatePrefixCompatibility(Context context) throws Exception {
+        File libexec = new File(TERMUX_PREFIX_DIR, "libexec");
+        File aptParts = new File(TERMUX_PREFIX_DIR, "etc/apt/apt.conf.d");
+        if (!libexec.exists() && !libexec.mkdirs() && !libexec.isDirectory())
+            throw new IOException("Could not create dpkg compatibility directory");
+        if (!aptParts.exists() && !aptParts.mkdirs() && !aptParts.isDirectory())
+            throw new IOException("Could not create apt configuration directory");
+
+        File wrapper = new File(libexec, "zhiyu-dpkg");
+        File config = new File(aptParts, "99zhiyu-private-prefix.conf");
+        copyAssetAtomically(context, "zhiyu-dpkg-wrapper.sh", wrapper, 0700);
+        copyAssetAtomically(context, "zhiyu-apt-private-prefix.conf", config, 0600);
+        File marker = new File(TERMUX_PREFIX_DIR, "etc/.zhiyu-dpkg-prefix-v1");
+        if (!marker.exists()) {
+            try (FileOutputStream output = new FileOutputStream(marker)) {
+                output.write("1\n".getBytes(StandardCharsets.UTF_8));
+            }
+        }
+    }
+
+    private static void copyAssetAtomically(Context context, String assetName, File destination, int mode) throws Exception {
+        File temporary = new File(destination.getPath() + ".tmp");
+        try (InputStream input = context.getAssets().open(assetName);
+             FileOutputStream output = new FileOutputStream(temporary)) {
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+            output.getFD().sync();
+        }
+        Os.chmod(temporary.getPath(), mode);
+        Os.rename(temporary.getPath(), destination.getPath());
+    }
 
     /** Repair only known bootstrap scripts; never rewrite user files or native binaries. */
     private static void repairLegacyBootstrapScripts(Context context) throws Exception {
@@ -322,6 +356,7 @@ final class TermuxInstaller {
             } else {
                 try {
                     repairLegacyBootstrapScripts(activity);
+                    installDpkgPrivatePrefixCompatibility(activity);
                 } catch (Exception e) {
                     showBootstrapErrorDialog(activity, whenDone,
                         "Could not repair bootstrap scripts: " + e);
@@ -441,8 +476,8 @@ final class TermuxInstaller {
                     Logger.logInfo(LOG_TAG, "Bootstrap packages installed successfully.");
 
                     // Official repositories contain binaries for the original app's prefix.
-                    // Require a matching custom repository before installing additional packages.
                     writeDefaultAptSourcesList();
+                    installDpkgPrivatePrefixCompatibility(activity);
 
                     // Recreate env file since termux prefix was wiped earlier
                     TermuxShellEnvironment.writeEnvironmentToFile(activity);

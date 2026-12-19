@@ -280,6 +280,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                 Error error = ReportActivity.deleteReportInfoFilesOlderThanXDays(app, 14, true);
                 if (error != null) Logger.logErrorExtended(LOG_TAG, error.toString());
             }, "TermuxAfterDraw").start();
+            scheduleUpdateCheck();
         }));
 
         // On Android 11+ the app needs either the legacy storage permission (READ/WRITE_EXTERNAL_STORAGE,
@@ -479,6 +480,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                         launchFailsafe = intent.getExtras().getBoolean(TERMUX_ACTIVITY.EXTRA_FAILSAFE_SESSION, false);
                     }
                     mTermuxTerminalSessionActivityClient.addNewSession(launchFailsafe, null);
+                    scheduleUpdateCheck();
                 } catch (WindowManager.BadTokenException e) {
                     // Activity finished - ignore.
                 }
@@ -493,11 +495,18 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                 mTermuxTerminalSessionActivityClient.addNewSession(isFailSafe, null);
             } else {
                 mTermuxTerminalSessionActivityClient.setCurrentSession(mTermuxTerminalSessionActivityClient.getCurrentStoredSessionOrLast());
+                scheduleUpdateCheck();
             }
         }
 
         // Update the {@link TerminalSession} and {@link TerminalEmulator} clients.
         mTermuxService.setTermuxTerminalSessionClient(mTermuxTerminalSessionActivityClient);
+    }
+
+    private void scheduleUpdateCheck() {
+        getWindow().getDecorView().postDelayed(() -> {
+            if (!isFinishing() && !isDestroyed()) TermuxUpdateChecker.check(this);
+        }, 5000L);
     }
 
     @Override
