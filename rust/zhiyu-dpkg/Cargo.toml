@@ -1,0 +1,14 @@
+[package]
+name = "zhiyu-dpkg"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+
+[[bin]]
+name = "zhiyu-dpkg"
+path = "src/main.rs"
+
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1

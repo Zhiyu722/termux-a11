@@ -13,3 +13,9 @@ export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
 cargo build --locked --manifest-path rust/termux-core/Cargo.toml --release --target aarch64-linux-android
 install -Dm755 rust/termux-core/target/aarch64-linux-android/release/libtermux.so rust/android/arm64-v8a/libtermux.so
+
+# The package manager wrapper is maintained in Rust as well. Build it for the
+# same ABI and stage it as an APK asset; TermuxInstaller copies it into
+# $PREFIX/libexec before the first package operation.
+cargo build --locked --manifest-path rust/zhiyu-dpkg/Cargo.toml --release --target aarch64-linux-android
+install -Dm755 rust/zhiyu-dpkg/target/aarch64-linux-android/release/zhiyu-dpkg app/src/main/assets/zhiyu-dpkg

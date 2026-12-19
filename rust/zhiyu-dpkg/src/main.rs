@@ -1,0 +1,326 @@
+//! dpkg compatibility wrapper for the renamed Termux application.
+use std::env;
+use std::ffi::OsString;
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::os::unix::fs::{symlink, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const OLD_ROOT: &str = "/data/data/com.termux";
+const DEFAULT_NEW_ROOT: &str = "/data/data/com.zhiyu.termux";
+const MAINTAINER_SCRIPTS: [&str; 4] = ["preinst", "postinst", "prerm", "postrm"];
+
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("zhiyu-dpkg: {error}");
+        std::process::exit(2);
+    }
+}
+
+fn run() -> io::Result<()> {
+    let prefix = env::var_os("TERMUX_PREFIX")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/data/data/com.zhiyu.termux/files/usr"));
+    let new_root = env::var("TERMUX_PRIVATE_ROOT").unwrap_or_else(|_| {
+        prefix
+            .parent()
+            .and_then(Path::parent)
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_else(|| DEFAULT_NEW_ROOT.to_owned())
+    });
+    let dpkg = env::var_os("ZHIYU_DPKG_REAL")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| prefix.join("bin/dpkg"));
+    let dpkg_deb = env::var_os("ZHIYU_DPKG_DEB")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| prefix.join("bin/dpkg-deb"));
+
+    let input_args: Vec<OsString> = env::args_os().skip(1).collect();
+    if input_args.is_empty() {
+        let status = invoke_dpkg(&dpkg, &[], &prefix)?;
+        std::process::exit(status.code().unwrap_or(1));
+    }
+
+    let temp_root = unique_temp_root()?;
+    let mut rewritten_args = Vec::with_capacity(input_args.len());
+    let mut package_index = 0usize;
+
+    for arg in &input_args {
+        let package_path = match package_argument(arg) {
+            Some(path) => path,
+            None => {
+                rewritten_args.push(arg.clone());
+                continue;
+            }
+        };
+        let package = PathBuf::from(&package_path);
+        if !package.is_file() || !package_contains_old_root(&dpkg_deb, &package, &prefix)? {
+            rewritten_args.push(arg.clone());
+            continue;
+        }
+        fs::create_dir_all(&temp_root)?;
+        let output = temp_root.join(format!("rewritten-{}.deb", package_index));
+        package_index += 1;
+        rewrite_package(&dpkg_deb, &package, &output, &temp_root, &new_root, &prefix)?;
+        rewritten_args.push(replace_package_argument(arg, &output));
+    }
+
+    let status = invoke_dpkg(&dpkg, &rewritten_args, &prefix)?;
+    let _ = fs::remove_dir_all(&temp_root);
+    std::process::exit(status.code().unwrap_or(1));
+}
+
+fn unique_temp_root() -> io::Result<PathBuf> {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let root = env::var_os("TMPDIR").map(PathBuf::from).unwrap_or_else(env::temp_dir);
+    let path = root.join(format!("zhiyu-dpkg-{}-{}", std::process::id(), stamp));
+    fs::create_dir(&path)?;
+    Ok(path)
+}
+
+fn package_argument(arg: &OsString) -> Option<OsString> {
+    let text = arg.to_string_lossy();
+    if text.ends_with(".deb") {
+        return Some(arg.clone());
+    }
+    let (option, value) = text.split_once('=')?;
+    if matches!(option, "--install" | "--unpack" | "--update" | "--auto-deconfigure")
+        && value.ends_with(".deb")
+    {
+        return Some(OsString::from(value));
+    }
+    None
+}
+
+fn replace_package_argument(original: &OsString, replacement: &Path) -> OsString {
+    let text = original.to_string_lossy();
+    if text.ends_with(".deb") {
+        return replacement.as_os_str().to_owned();
+    }
+    if let Some((option, _)) = text.split_once('=') {
+        return OsString::from(format!("{}={}", option, replacement.display()));
+    }
+    replacement.as_os_str().to_owned()
+}
+
+fn package_contains_old_root(dpkg_deb: &Path, package: &Path, prefix: &Path) -> io::Result<bool> {
+    let output = command(
+        dpkg_deb,
+        &[OsString::from("-c"), package.as_os_str().to_owned()],
+        prefix,
+    )?;
+    if !output.status.success() {
+        return Ok(false);
+    }
+    let listing = String::from_utf8_lossy(&output.stdout);
+    Ok(listing.contains("/data/data/com.termux/")
+        || listing.contains("data/data/com.termux/"))
+}
+
+fn rewrite_package(
+    dpkg_deb: &Path,
+    package: &Path,
+    output: &Path,
+    temp_root: &Path,
+    new_root: &str,
+    prefix: &Path,
+) -> io::Result<()> {
+    let package_name = output
+        .file_stem()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "package".to_owned());
+    let package_root = temp_root.join(format!("package-{package_name}"));
+    let data = package_root.join("data");
+    let control = package_root.join("control");
+    fs::create_dir_all(&data)?;
+    fs::create_dir_all(&control)?;
+
+    run_checked(
+        dpkg_deb,
+        &[OsString::from("-x"), package.as_os_str().to_owned(), data.as_os_str().to_owned()],
+        prefix,
+    )?;
+    run_checked(
+        dpkg_deb,
+        &[OsString::from("-e"), package.as_os_str().to_owned(), control.as_os_str().to_owned()],
+        prefix,
+    )?;
+
+    let old_relative = OLD_ROOT.trim_start_matches('/');
+    let new_relative = new_root.trim_start_matches('/');
+    let old_dir = data.join(old_relative);
+    let new_dir = data.join(new_relative);
+    if old_dir.exists() {
+        move_or_merge(&old_dir, &new_dir)?;
+    }
+
+    rewrite_tree(&data, new_root)?;
+    rewrite_tree(&control, new_root)?;
+    for script in MAINTAINER_SCRIPTS {
+        let path = control.join(script);
+        if path.is_file() {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+        }
+    }
+
+    let debian = data.join("DEBIAN");
+    if debian.exists() {
+        fs::remove_dir_all(&debian)?;
+    }
+    fs::rename(&control, &debian)?;
+    let first_args = [
+        OsString::from("-b"),
+        OsString::from("--root-owner-group"),
+        data.as_os_str().to_owned(),
+        output.as_os_str().to_owned(),
+    ];
+    let mut build_command = Command::new(dpkg_deb);
+    build_command.args(&first_args);
+    set_library_environment(&mut build_command, prefix);
+    let built = build_command.status();
+    match built {
+        Ok(status) if status.success() => Ok(()),
+        Ok(_) => run_checked(
+            dpkg_deb,
+            &[OsString::from("-b"), data.as_os_str().to_owned(), output.as_os_str().to_owned()],
+            prefix,
+        ),
+        Err(error) => Err(error),
+    }
+}
+
+fn move_or_merge(from: &Path, to: &Path) -> io::Result<()> {
+    if !to.exists() {
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        return fs::rename(from, to);
+    }
+    if from.is_dir() && to.is_dir() {
+        for entry in fs::read_dir(from)? {
+            let entry = entry?;
+            move_or_merge(&entry.path(), &to.join(entry.file_name()))?;
+        }
+        fs::remove_dir(from)
+    } else {
+        if to.is_dir() {
+            fs::remove_dir_all(to)?;
+        } else {
+            fs::remove_file(to)?;
+        }
+        fs::rename(from, to)
+    }
+}
+
+fn rewrite_tree(root: &Path, new_root: &str) -> io::Result<()> {
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => entries.collect::<Result<Vec<_>, _>>()?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    for entry in entries {
+        let path = entry.path();
+        let metadata = fs::symlink_metadata(&path)?;
+        if metadata.file_type().is_symlink() {
+            rewrite_symlink(&path, new_root)?;
+        } else if metadata.is_dir() {
+            rewrite_tree(&path, new_root)?;
+        } else if metadata.is_file() {
+            rewrite_file(&path, new_root)?;
+        }
+    }
+    Ok(())
+}
+
+fn rewrite_symlink(path: &Path, new_root: &str) -> io::Result<()> {
+    let target = fs::read_link(path)?;
+    let Some(target_text) = target.to_str() else {
+        return Ok(());
+    };
+    if !target_text.contains(OLD_ROOT) {
+        return Ok(());
+    }
+    let rewritten = target_text.replace(OLD_ROOT, new_root);
+    fs::remove_file(path)?;
+    symlink(rewritten, path)
+}
+
+fn rewrite_file(path: &Path, new_root: &str) -> io::Result<()> {
+    // Package payloads contain large ELF files. Do not read those into memory
+    // just to discover that they are binary; path-bearing text files and
+    // maintainer scripts are small enough for an in-memory replacement.
+    if fs::metadata(path)?.len() > 4 * 1024 * 1024 {
+        return Ok(());
+    }
+    let mut bytes = Vec::new();
+    let mut file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    file.read_to_end(&mut bytes)?;
+    if bytes.contains(&0) {
+        return Ok(());
+    }
+    let Ok(text) = String::from_utf8(bytes) else {
+        return Ok(());
+    };
+    if !text.contains(OLD_ROOT) {
+        return Ok(());
+    }
+    let rewritten = text.replace(OLD_ROOT, new_root);
+    let mode = fs::metadata(path)?.permissions().mode();
+    let temporary = path.with_extension("zhiyu-tmp");
+    {
+        let mut output = File::create(&temporary)?;
+        output.write_all(rewritten.as_bytes())?;
+        output.sync_all()?;
+    }
+    fs::set_permissions(&temporary, fs::Permissions::from_mode(mode))?;
+    fs::rename(temporary, path)
+}
+
+fn command(program: &Path, args: &[OsString], prefix: &Path) -> io::Result<std::process::Output> {
+    let mut command = Command::new(program);
+    command.args(args);
+    set_library_environment(&mut command, prefix);
+    command.output()
+}
+
+fn run_checked(program: &Path, args: &[OsString], prefix: &Path) -> io::Result<()> {
+    let mut command = Command::new(program);
+    command.args(args);
+    set_library_environment(&mut command, prefix);
+    let status = command.status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::Other,
+            format!("{} exited with {}", program.display(), status),
+        ))
+    }
+}
+
+fn set_library_environment(command: &mut Command, prefix: &Path) {
+    let library = prefix.join("lib");
+    let existing = env::var_os("LD_LIBRARY_PATH");
+    let mut value = library.as_os_str().to_owned();
+    if let Some(existing) = existing {
+        value.push(":");
+        value.push(existing);
+    }
+    command.env("LD_LIBRARY_PATH", value);
+}
+
+fn invoke_dpkg(program: &Path, args: &[OsString], prefix: &Path) -> io::Result<ExitStatus> {
+    let mut command = Command::new(program);
+    command.args(args);
+    set_library_environment(&mut command, prefix);
+    command.status()
+}

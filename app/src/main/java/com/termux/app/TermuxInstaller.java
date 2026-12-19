@@ -91,7 +91,11 @@ final class TermuxInstaller {
 
         File wrapper = new File(libexec, "zhiyu-dpkg");
         File config = new File(aptParts, "99zhiyu-private-prefix.conf");
-        copyAssetAtomically(context, "zhiyu-dpkg-wrapper.sh", wrapper, 0700);
+        // Prefer the Rust implementation when the build generated it. Keep the shell
+        // implementation as a compatibility fallback for APKs built without Rust.
+        String wrapperAsset = assetExists(context, "zhiyu-dpkg")
+            ? "zhiyu-dpkg" : "zhiyu-dpkg-wrapper.sh";
+        copyAssetAtomically(context, wrapperAsset, wrapper, 0700);
         copyAssetAtomically(context, "zhiyu-apt-private-prefix.conf", config, 0600);
         File marker = new File(TERMUX_PREFIX_DIR, "etc/.zhiyu-dpkg-prefix-v1");
         if (!marker.exists()) {
@@ -112,6 +116,14 @@ final class TermuxInstaller {
         }
         Os.chmod(temporary.getPath(), mode);
         Os.rename(temporary.getPath(), destination.getPath());
+    }
+
+    private static boolean assetExists(Context context, String assetName) {
+        try (InputStream input = context.getAssets().open(assetName)) {
+            return true;
+        } catch (IOException ignored) {
+            return false;
+        }
     }
 
     /** Repair only known bootstrap scripts; never rewrite user files or native binaries. */

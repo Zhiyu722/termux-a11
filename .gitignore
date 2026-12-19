@@ -42,6 +42,8 @@ Thumbs.db
 /custom-bootstrap/
 /rust/android/
 /rust/termux-core/target/
+/rust/zhiyu-dpkg/target/
+app/src/main/assets/zhiyu-dpkg
 
 __pycache__/
 *.pyc
