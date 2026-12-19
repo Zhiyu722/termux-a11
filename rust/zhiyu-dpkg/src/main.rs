@@ -32,15 +32,14 @@ fn run() -> io::Result<()> {
     });
     let dpkg = env::var_os("ZHIYU_DPKG_REAL")
         .map(PathBuf::from)
-        .unwrap_or_else(|| prefix.join("bin/dpkg"));
+        .unwrap_or_else(|| prefix.join("libexec/zhiyu-private-tools/dpkg"));
     let dpkg_deb = env::var_os("ZHIYU_DPKG_DEB")
         .map(PathBuf::from)
-        .unwrap_or_else(|| prefix.join("bin/dpkg-deb"));
+        .unwrap_or_else(|| prefix.join("libexec/zhiyu-private-tools/dpkg-deb"));
 
     let input_args: Vec<OsString> = env::args_os().skip(1).collect();
-    let root = new_root.clone();
     if input_args.is_empty() {
-        let status = invoke_dpkg(&dpkg, &[], &prefix, &root)?;
+        let status = invoke_dpkg(&dpkg, &[], &prefix)?;
         std::process::exit(status.code().unwrap_or(1));
     }
 
@@ -68,7 +67,11 @@ fn run() -> io::Result<()> {
         rewritten_args.push(replace_package_argument(arg, &output));
     }
 
-    let status = invoke_dpkg(&dpkg, &rewritten_args, &prefix, &root)?;
+    let status = invoke_dpkg(&dpkg, &rewritten_args, &prefix)?;
+    // Upgrading the official dpkg package replaces bin/dpkg and its helpers
+    // with ELF files compiled for com.termux. Restore our source-built tools
+    // even when the package transaction failed, before the next apt invocation.
+    restore_private_tools(&prefix)?;
     let _ = fs::remove_dir_all(&temp_root);
     std::process::exit(status.code().unwrap_or(1));
 }
@@ -86,23 +89,17 @@ fn unique_temp_root() -> io::Result<PathBuf> {
 
 fn package_argument(arg: &OsString) -> Option<OsString> {
     let text = arg.to_string_lossy();
-    if text.ends_with(".deb") {
-        return Some(arg.clone());
+    if let Some((option, value)) = text.split_once('=') {
+        if matches!(option, "--install" | "--unpack") && value.ends_with(".deb") {
+            return Some(OsString::from(value));
+        }
+        return None;
     }
-    let (option, value) = text.split_once('=')?;
-    if matches!(option, "--install" | "--unpack" | "--update" | "--auto-deconfigure")
-        && value.ends_with(".deb")
-    {
-        return Some(OsString::from(value));
-    }
-    None
+    text.ends_with(".deb").then(|| arg.clone())
 }
 
 fn replace_package_argument(original: &OsString, replacement: &Path) -> OsString {
     let text = original.to_string_lossy();
-    if text.ends_with(".deb") {
-        return replacement.as_os_str().to_owned();
-    }
     if let Some((option, _)) = text.split_once('=') {
         return OsString::from(format!("{}={}", option, replacement.display()));
     }
@@ -116,7 +113,9 @@ fn package_contains_old_root(dpkg_deb: &Path, package: &Path, prefix: &Path) -> 
         prefix,
     )?;
     if !output.status.success() {
-        return Ok(false);
+        return Err(io::Error::new(io::ErrorKind::Other,
+            format!("cannot inspect {}: {}", package.display(),
+                String::from_utf8_lossy(&output.stderr))));
     }
     let listing = String::from_utf8_lossy(&output.stdout);
     Ok(listing.contains("/data/data/com.termux/")
@@ -319,16 +318,73 @@ fn set_library_environment(command: &mut Command, prefix: &Path) {
     command.env("LD_LIBRARY_PATH", value);
 }
 
-fn invoke_dpkg(program: &Path, args: &[OsString], prefix: &Path, root: &str) -> io::Result<ExitStatus> {
-    let mut command = Command::new(program);
-    // Force dpkg's installation and administrative paths into this app's
-    // private data directory. This also prevents a renamed build from using
-    // the upstream /data/data/com.termux configuration directory.
-    if !args.iter().any(|arg| arg == "--root" || arg.to_string_lossy().starts_with("--root=")) {
-        command.arg(format!("--root={root}"));
-        command.arg(format!("--admindir={}/files/usr/var/lib/dpkg", root));
+fn restore_private_tools(prefix: &Path) -> io::Result<()> {
+    let directory = prefix.join("libexec/zhiyu-private-tools");
+    if !directory.is_dir() {
+        return Ok(());
     }
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_file() {
+            continue;
+        }
+        let destination = prefix.join("bin").join(entry.file_name());
+        let temporary = destination.with_extension(format!("zhiyu-{}", std::process::id()));
+        fs::copy(entry.path(), &temporary)?;
+        fs::set_permissions(&temporary, fs::Permissions::from_mode(0o700))?;
+        fs::rename(temporary, destination)?;
+    }
+    Ok(())
+}
+
+fn invoke_dpkg(program: &Path, args: &[OsString], prefix: &Path) -> io::Result<ExitStatus> {
+    let mut command = Command::new(program);
+    // Config is read before options are parsed: --root cannot override
+    // CONFIGDIR in an upstream ELF. Always run the private-prefix build.
+    // Archive members already contain data/data/com.zhiyu.termux, so keep
+    // the installation root at / to avoid duplicating that prefix.
     command.args(args);
     set_library_environment(&mut command, prefix);
     command.status()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn install_option_retains_option_when_archive_is_rewritten() {
+        for option in ["--install", "--unpack"] {
+            let arg = OsString::from(format!("{option}=/tmp/input.deb"));
+            assert_eq!(package_argument(&arg), Some(OsString::from("/tmp/input.deb")));
+            assert_eq!(replace_package_argument(&arg, Path::new("/tmp/output.deb")),
+                OsString::from(format!("{option}=/tmp/output.deb")));
+        }
+        assert_eq!(package_argument(&OsString::from("--log=/tmp/log.deb")), None);
+    }
+
+    #[test]
+    fn failed_upgrade_restores_executable_private_tools() {
+        let root = unique_temp_root().unwrap();
+        let prefix = root.join("usr");
+        let tools = prefix.join("libexec/zhiyu-private-tools");
+        fs::create_dir_all(&tools).unwrap();
+        fs::create_dir_all(prefix.join("bin")).unwrap();
+        fs::write(tools.join("dpkg"), b"#!/bin/sh\nexit 0\n").unwrap();
+        fs::write(prefix.join("bin/dpkg"), b"broken official ELF").unwrap();
+        restore_private_tools(&prefix).unwrap();
+        assert_eq!(fs::read(prefix.join("bin/dpkg")).unwrap(), fs::read(tools.join("dpkg")).unwrap());
+        assert_eq!(fs::metadata(prefix.join("bin/dpkg")).unwrap().permissions().mode() & 0o777, 0o700);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn invocation_does_not_double_prefix_rewritten_archives() {
+        let root = unique_temp_root().unwrap();
+        let tool = root.join("fake-dpkg");
+        fs::write(&tool, b"#!/bin/sh\n[ \"$#\" = 1 ] && [ \"$1\" = --configure ]\n").unwrap();
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(invoke_dpkg(&tool, &[OsString::from("--configure")], &root).unwrap().success());
+        fs::remove_dir_all(root).unwrap();
+    }
 }

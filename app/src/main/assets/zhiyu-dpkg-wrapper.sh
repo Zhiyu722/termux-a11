@@ -5,8 +5,8 @@ set -eu
 # A renamed application cannot write that sibling private directory, so
 # translate the archive's data root before invoking the real dpkg.
 prefix="${TERMUX_PREFIX:-/data/data/com.zhiyu.termux/files/usr}"
-real_dpkg="$prefix/bin/dpkg"
-dpkg_deb="${DPKG_DEB:-$prefix/bin/dpkg-deb}"
+real_dpkg="$prefix/libexec/zhiyu-private-tools/dpkg"
+dpkg_deb="${DPKG_DEB:-$prefix/libexec/zhiyu-private-tools/dpkg-deb}"
 old_root=/data/data/com.termux
 old_root_relative=${old_root#/}
 private_root="${prefix%/files/usr}"
@@ -121,6 +121,12 @@ for argument in "$@"; do
     esac
 done
 
-"$real_dpkg" "${rewritten[@]}"
-status=$?
+status=0
+"$real_dpkg" "${rewritten[@]}" || status=$?
+for tool in "$prefix/libexec/zhiyu-private-tools/"*; do
+    name="${tool##*/}"
+    cp "$tool" "$prefix/bin/$name.zhiyu-tmp"
+    chmod 0700 "$prefix/bin/$name.zhiyu-tmp"
+    mv -f "$prefix/bin/$name.zhiyu-tmp" "$prefix/bin/$name"
+done
 exit "$status"

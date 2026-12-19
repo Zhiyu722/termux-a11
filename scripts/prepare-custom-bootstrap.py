@@ -69,3 +69,16 @@ finally:
     hashlib.sha256(archive.read_bytes()).hexdigest() + '  ' + archive.name + '\n'
 )
 print('Updated bootstrap scripts:', ', '.join(patched) or '(already updated)')
+
+# Stage source-built private-prefix tools separately from package-owned bin/.
+# Official dpkg upgrades must never replace the executable used by apt.
+tools = ('dpkg', 'dpkg-deb', 'dpkg-query', 'dpkg-divert', 'dpkg-trigger',
+         'dpkg-split', 'update-alternatives', 'start-stop-daemon')
+assets = root.parent / 'app/src/main/assets/zhiyu-private-tools'
+assets.mkdir(exist_ok=True)
+with zipfile.ZipFile(archive) as source:
+    for name in tools:
+        data = source.read('bin/' + name)
+        if not data.startswith(b'\x7fELF') or old_data_dir in data:
+            raise SystemExit(f'{name} is not a private-prefix ELF build')
+        (assets / name).write_bytes(data)

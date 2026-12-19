@@ -97,6 +97,21 @@ final class TermuxInstaller {
             ? "zhiyu-dpkg" : "zhiyu-dpkg-wrapper.sh";
         copyAssetAtomically(context, wrapperAsset, wrapper, 0700);
         copyAssetAtomically(context, "zhiyu-apt-private-prefix.conf", config, 0600);
+        File privateTools = new File(libexec, "zhiyu-private-tools");
+        if (!privateTools.isDirectory() && !privateTools.mkdirs())
+            throw new IOException("Could not create private package tools directory");
+        String[] toolNames = {"dpkg", "dpkg-deb", "dpkg-query", "dpkg-divert",
+            "dpkg-trigger", "dpkg-split", "update-alternatives", "start-stop-daemon"};
+        for (String tool : toolNames) {
+            String asset = "zhiyu-private-tools/" + tool;
+            copyAssetAtomically(context, asset, new File(privateTools, tool), 0700);
+            copyAssetAtomically(context, asset, new File(TERMUX_PREFIX_DIR, "bin/" + tool), 0700);
+        }
+        File profileParts = new File(TERMUX_PREFIX_DIR, "etc/profile.d");
+        if (!profileParts.isDirectory() && !profileParts.mkdirs())
+            throw new IOException("Could not create shell profile directory");
+        copyAssetAtomically(context, "zhiyu-library-path.sh",
+            new File(profileParts, "00-zhiyu-library-path.sh"), 0600);
         File marker = new File(TERMUX_PREFIX_DIR, "etc/.zhiyu-dpkg-prefix-v1");
         if (!marker.exists()) {
             try (FileOutputStream output = new FileOutputStream(marker)) {

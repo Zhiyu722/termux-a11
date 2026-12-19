@@ -44,6 +44,7 @@ Thumbs.db
 /rust/termux-core/target/
 /rust/zhiyu-dpkg/target/
 app/src/main/assets/zhiyu-dpkg
+app/src/main/assets/zhiyu-private-tools/
 
 __pycache__/
 *.pyc
