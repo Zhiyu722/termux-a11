@@ -330,7 +330,13 @@ fn restore_private_tools(prefix: &Path) -> io::Result<()> {
         }
         let destination = prefix.join("bin").join(entry.file_name());
         let temporary = destination.with_extension(format!("zhiyu-{}", std::process::id()));
-        fs::copy(entry.path(), &temporary)?;
+        // Manual `dpkg -i` must use the same archive translation as apt.
+        let source = if entry.file_name() == "dpkg" {
+            prefix.join("libexec/zhiyu-dpkg")
+        } else {
+            entry.path()
+        };
+        fs::copy(source, &temporary)?;
         fs::set_permissions(&temporary, fs::Permissions::from_mode(0o700))?;
         fs::rename(temporary, destination)?;
     }
@@ -371,9 +377,10 @@ mod tests {
         fs::create_dir_all(&tools).unwrap();
         fs::create_dir_all(prefix.join("bin")).unwrap();
         fs::write(tools.join("dpkg"), b"#!/bin/sh\nexit 0\n").unwrap();
+        fs::write(prefix.join("libexec/zhiyu-dpkg"), b"protected Rust wrapper").unwrap();
         fs::write(prefix.join("bin/dpkg"), b"broken official ELF").unwrap();
         restore_private_tools(&prefix).unwrap();
-        assert_eq!(fs::read(prefix.join("bin/dpkg")).unwrap(), fs::read(tools.join("dpkg")).unwrap());
+        assert_eq!(fs::read(prefix.join("bin/dpkg")).unwrap(), b"protected Rust wrapper");
         assert_eq!(fs::metadata(prefix.join("bin/dpkg")).unwrap().permissions().mode() & 0o777, 0o700);
         fs::remove_dir_all(root).unwrap();
     }

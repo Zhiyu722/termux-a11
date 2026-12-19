@@ -18,6 +18,7 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-upgrade-') as temporary:
     tools = prefix / 'libexec/zhiyu-private-tools'
     tools.mkdir(parents=True)
     (prefix / 'bin').mkdir()
+    shutil.copyfile(wrapper, prefix / 'libexec/zhiyu-dpkg')
     admin = prefix / 'var/lib/dpkg'
     (admin / 'updates').mkdir(parents=True)
     (admin / 'status').touch()
@@ -43,9 +44,10 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-upgrade-') as temporary:
         archive = root / ('input-' + version + '.deb')
         subprocess.run([dpkg_deb, '--build', str(stage), str(archive)], check=True)
         subprocess.run([str(wrapper), '--install=' + str(archive)], env=environment, check=True)
-        assert (prefix / 'bin/dpkg').read_bytes() == native.read_bytes()
+        assert (prefix / 'bin/dpkg').read_bytes() == wrapper.read_bytes()
         assert (prefix / 'bin/config').read_text() == str(prefix / 'etc/dpkg') + '\n'
         assert os.readlink(prefix / 'bin/config-link') == str(prefix / 'bin/config')
     subprocess.run([str(wrapper), '--configure', '-a'], env=environment, check=True)
+    subprocess.run([str(prefix / 'bin/dpkg'), '--configure', '-a'], env=environment, check=True)
     assert not list(root.glob('zhiyu-dpkg-*')), 'wrapper leaked transaction directories'
     print('PASS: fresh install, repeated upgrade, native tool restoration, paths and configure')

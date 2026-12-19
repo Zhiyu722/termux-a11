@@ -125,6 +125,7 @@ status=0
 "$real_dpkg" "${rewritten[@]}" || status=$?
 for tool in "$prefix/libexec/zhiyu-private-tools/"*; do
     name="${tool##*/}"
+    if [ "$name" = dpkg ]; then tool="$prefix/libexec/zhiyu-dpkg"; fi
     cp "$tool" "$prefix/bin/$name.zhiyu-tmp"
     chmod 0700 "$prefix/bin/$name.zhiyu-tmp"
     mv -f "$prefix/bin/$name.zhiyu-tmp" "$prefix/bin/$name"

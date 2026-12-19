@@ -105,7 +105,8 @@ final class TermuxInstaller {
         for (String tool : toolNames) {
             String asset = "zhiyu-private-tools/" + tool;
             copyAssetAtomically(context, asset, new File(privateTools, tool), 0700);
-            copyAssetAtomically(context, asset, new File(TERMUX_PREFIX_DIR, "bin/" + tool), 0700);
+            copyAssetAtomically(context, tool.equals("dpkg") ? wrapperAsset : asset,
+                new File(TERMUX_PREFIX_DIR, "bin/" + tool), 0700);
         }
         File profileParts = new File(TERMUX_PREFIX_DIR, "etc/profile.d");
         if (!profileParts.isDirectory() && !profileParts.mkdirs())
