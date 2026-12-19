@@ -349,7 +349,18 @@ fn invoke_dpkg(program: &Path, args: &[OsString], prefix: &Path) -> io::Result<E
     // CONFIGDIR in an upstream ELF. Always run the private-prefix build.
     // Archive members already contain data/data/com.zhiyu.termux, so keep
     // the installation root at / to avoid duplicating that prefix.
-    command.args(args);
+    for arg in args {
+        // dpkg action flags do not accept an attached value, unlike options
+        // such as --admindir. Normalize our supported archive shorthand.
+        let text = arg.to_string_lossy();
+        if let Some((option, value)) = text.split_once('=') {
+            if matches!(option, "--install" | "--unpack") {
+                command.arg(option).arg(value);
+                continue;
+            }
+        }
+        command.arg(arg);
+    }
     // dpkg execs dpkg-deb and dpkg-split through PATH between archive
     // extractions. Keep them private even halfway through its own upgrade.
     let mut search = prefix.join("libexec/zhiyu-dpkg-helpers").into_os_string();
@@ -373,6 +384,18 @@ mod tests {
                 OsString::from(format!("{option}=/tmp/output.deb")));
         }
         assert_eq!(package_argument(&OsString::from("--log=/tmp/log.deb")), None);
+    }
+
+    #[test]
+    fn invocation_splits_attached_archive_action() {
+        let root = unique_temp_root().unwrap();
+        let tool = root.join("fake-dpkg");
+        fs::write(&tool, b"#!/bin/sh\n[ \"$#\" = 2 ] && [ \"$1\" = --install ] && [ \"$2\" = '/tmp/package with spaces.deb' ]\n").unwrap();
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(invoke_dpkg(&tool,
+            &[OsString::from("--install=/tmp/package with spaces.deb")],
+            &root).unwrap().success());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
