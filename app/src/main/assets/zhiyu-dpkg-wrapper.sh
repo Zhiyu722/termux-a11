@@ -11,6 +11,10 @@ old_root=/data/data/com.termux
 private_root="${prefix%/files/usr}"
 new_root="/data/data/$(basename "$private_root")"
 
+# Keep package maintenance commands usable even when an existing shell was
+# started before the renamed app wrote its refreshed environment file.
+export LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
 if [ ! -x "$real_dpkg" ] || [ ! -x "$dpkg_deb" ]; then
     echo "zhiyu-dpkg: missing dpkg tools under $prefix" >&2
     exit 127

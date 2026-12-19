@@ -84,11 +84,22 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
             if (TermuxBootstrap.isAppPackageVariantAPTAndroid5()) {
                 // Termux in android 5/6 era shipped busybox binaries in applets directory
                 environment.put(ENV_PATH, TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + ":" + TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/applets");
-                environment.put(ENV_LD_LIBRARY_PATH, TermuxConstants.TERMUX_LIB_PREFIX_DIR_PATH);
             } else {
-                // Termux binaries on Android 7+ rely on DT_RUNPATH, so LD_LIBRARY_PATH should be unset by default
                 environment.put(ENV_PATH, TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH);
-                environment.remove(ENV_LD_LIBRARY_PATH);
+            }
+
+            // Renamed app builds may contain binaries whose DT_RUNPATH still points to
+            // /data/data/com.termux/files/usr/lib. Put this app's $PREFIX/lib first so
+            // those binaries can resolve libandroid-support and the rest of the Termux
+            // runtime libraries. Keep any inherited paths after it for compatibility.
+            String prefixLibraryPath = TermuxConstants.TERMUX_LIB_PREFIX_DIR_PATH;
+            String currentLibraryPath = environment.get(ENV_LD_LIBRARY_PATH);
+            if (currentLibraryPath == null || currentLibraryPath.isEmpty()) {
+                environment.put(ENV_LD_LIBRARY_PATH, prefixLibraryPath);
+            } else if (currentLibraryPath.equals(prefixLibraryPath) || currentLibraryPath.startsWith(prefixLibraryPath + ":")) {
+                environment.put(ENV_LD_LIBRARY_PATH, currentLibraryPath);
+            } else {
+                environment.put(ENV_LD_LIBRARY_PATH, prefixLibraryPath + ":" + currentLibraryPath);
             }
         }
 
