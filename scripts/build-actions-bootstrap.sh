@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 source_root="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$source_root/../termux-packages"
+cd "$source_root/termux-packages"
 python3 - <<'PATCH'
 from pathlib import Path
 p=Path('scripts/properties.sh')
