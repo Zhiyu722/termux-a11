@@ -38,8 +38,9 @@ fn run() -> io::Result<()> {
         .unwrap_or_else(|| prefix.join("bin/dpkg-deb"));
 
     let input_args: Vec<OsString> = env::args_os().skip(1).collect();
+    let root = new_root.clone();
     if input_args.is_empty() {
-        let status = invoke_dpkg(&dpkg, &[], &prefix)?;
+        let status = invoke_dpkg(&dpkg, &[], &prefix, &root)?;
         std::process::exit(status.code().unwrap_or(1));
     }
 
@@ -67,7 +68,7 @@ fn run() -> io::Result<()> {
         rewritten_args.push(replace_package_argument(arg, &output));
     }
 
-    let status = invoke_dpkg(&dpkg, &rewritten_args, &prefix)?;
+    let status = invoke_dpkg(&dpkg, &rewritten_args, &prefix, &root)?;
     let _ = fs::remove_dir_all(&temp_root);
     std::process::exit(status.code().unwrap_or(1));
 }
@@ -318,8 +319,15 @@ fn set_library_environment(command: &mut Command, prefix: &Path) {
     command.env("LD_LIBRARY_PATH", value);
 }
 
-fn invoke_dpkg(program: &Path, args: &[OsString], prefix: &Path) -> io::Result<ExitStatus> {
+fn invoke_dpkg(program: &Path, args: &[OsString], prefix: &Path, root: &str) -> io::Result<ExitStatus> {
     let mut command = Command::new(program);
+    // Force dpkg's installation and administrative paths into this app's
+    // private data directory. This also prevents a renamed build from using
+    // the upstream /data/data/com.termux configuration directory.
+    if !args.iter().any(|arg| arg == "--root" || arg.to_string_lossy().starts_with("--root=")) {
+        command.arg(format!("--root={root}"));
+        command.arg(format!("--admindir={}/files/usr/var/lib/dpkg", root));
+    }
     command.args(args);
     set_library_environment(&mut command, prefix);
     command.status()
