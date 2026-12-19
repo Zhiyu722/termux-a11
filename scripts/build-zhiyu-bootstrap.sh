@@ -46,6 +46,7 @@ if old not in s:
     raise SystemExit('Expected bash source URL was not found')
 p.write_text(s.replace(old, new, 1))
 PY
+python3 "$script_dir/prepare-termux-packages-for-zhiyu.py"
 # Build directly on this host; Docker and CI are not used.
 : "${NDK:?Set NDK to the local Android NDK directory}"
 export ANDROID_HOME="${ANDROID_HOME:-/opt/android-sdk}"

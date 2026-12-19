@@ -8,6 +8,7 @@ prefix="${TERMUX_PREFIX:-/data/data/com.zhiyu.termux/files/usr}"
 real_dpkg="$prefix/bin/dpkg"
 dpkg_deb="${DPKG_DEB:-$prefix/bin/dpkg-deb}"
 old_root=/data/data/com.termux
+old_root_relative=${old_root#/}
 private_root="${prefix%/files/usr}"
 new_root="/data/data/$(basename "$private_root")"
 
@@ -31,7 +32,10 @@ trap cleanup EXIT HUP INT TERM
 
 rewrite_deb() {
     local input="$1"
-    if ! "$dpkg_deb" -c "$input" 2>/dev/null | grep -Fq "$old_root/"; then
+    # dpkg-deb prints archive members with a leading "./", for example
+    # ./data/data/com.termux/files/usr/bin/rm. Match the archive-relative
+    # path instead of the absolute runtime path or these packages are skipped.
+    if ! "$dpkg_deb" -c "$input" 2>/dev/null | grep -Fq "$old_root_relative/"; then
         rewritten+=("$input")
         return
     fi

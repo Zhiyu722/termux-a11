@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd "$(dirname "$0")/../termux-packages"
+source_root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$source_root/../termux-packages"
 python3 - <<'PATCH'
 from pathlib import Path
 p=Path('scripts/properties.sh')
@@ -71,6 +72,7 @@ if rewritten_urls == 0:
     raise SystemExit('No GNU source URLs were rewritten; pinned package source layout changed')
 print(f'Redirected {rewritten_urls} GNU source URL(s) to the Tsinghua mirror')
 PATCH
+python3 "$source_root/scripts/prepare-termux-packages-for-zhiyu.py"
 ./scripts/run-docker.sh ./scripts/build-bootstraps.sh --architectures aarch64
 mkdir -p ../custom-bootstrap
 cp output/bootstrap-aarch64.zip ../custom-bootstrap/
