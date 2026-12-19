@@ -10,6 +10,23 @@ from zipfile import ZipFile
 def check_bootstrap(path: Path) -> None:
     with ZipFile(path) as archive:
         status = archive.read("var/lib/dpkg/status").decode("utf-8")
+        stale_literals = (
+            b"/data/data/com.termux",
+            b'"com.termux.app.reload_style"',
+            b'"com.termux.service_wake_lock"',
+            b'"com.termux.service_wake_unlock"',
+            b'"com.termux/com.termux.app.TermuxOpenReceiver"',
+            b'"com.termux/com.termux.app.TermuxService"',
+            b'"com.termux"',
+            b"(com.termux;",
+        )
+        stale_entries = []
+        for entry in archive.infolist():
+            payload = archive.read(entry)
+            if any(literal in payload for literal in stale_literals):
+                stale_entries.append(entry.filename)
+        if stale_entries:
+            raise ValueError(f"Bootstrap contains stale com.termux runtime references: {sorted(set(stale_entries))}")
 
     packages = {}
     for paragraph in re.split(r"\n[ \t]*\n", status.strip()):

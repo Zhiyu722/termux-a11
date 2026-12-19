@@ -82,12 +82,24 @@ final class TermuxInstaller {
 
     /** Repair only known bootstrap scripts; never rewrite user files or native binaries. */
     private static void repairLegacyBootstrapScripts(Context context) throws Exception {
-        File marker = new File(TERMUX_PREFIX_DIR, "etc/.zhiyu-prefix-repair-v1");
+        File marker = new File(TERMUX_PREFIX_DIR, "etc/.zhiyu-prefix-repair-v3");
         if (marker.exists()) return;
-        String oldPrefix = "/data/data/com.termux/files";
-        String newPrefix = TermuxConstants.TERMUX_FILES_DIR_PATH;
+        // Older bootstrap scripts also hardcoded Android's app cache path, outside $PREFIX.
+        String oldAppDataDir = "/data/data/com.termux";
+        String newAppDataDir = TermuxConstants.TERMUX_INTERNAL_PRIVATE_APP_DATA_DIR_PATH;
+        String[][] replacements = {
+            {oldAppDataDir, newAppDataDir},
+            {"com.termux.app.reload_style", TermuxConstants.TERMUX_PACKAGE_NAME + ".app.reload_style"},
+            {"com.termux.service_wake_lock", TermuxConstants.TERMUX_PACKAGE_NAME + ".service_wake_lock"},
+            {"com.termux.service_wake_unlock", TermuxConstants.TERMUX_PACKAGE_NAME + ".service_wake_unlock"},
+            {"com.termux/com.termux.app.TermuxOpenReceiver", TermuxConstants.TERMUX_PACKAGE_NAME + "/com.termux.app.TermuxOpenReceiver"},
+            {"com.termux/com.termux.app.TermuxService", TermuxConstants.TERMUX_PACKAGE_NAME + "/com.termux.app.TermuxService"},
+            {"\"com.termux\"", "\"" + TermuxConstants.TERMUX_PACKAGE_NAME + "\""},
+            {"(com.termux;", "(" + TermuxConstants.TERMUX_PACKAGE_NAME + ";"}
+        };
         String[] paths = {
-            "bin/chsh", "bin/dalvikvm", "bin/termux-setup-storage", "bin/pkg",
+            "bin/chsh", "bin/dalvikvm", "bin/termux-setup-storage", "bin/termux-reload-settings",
+            "bin/termux-open", "bin/termux-wake-lock", "bin/termux-wake-unlock", "bin/pkg",
             "bin/login", "bin/termux-backup", "bin/termux-info", "bin/termux-fix-shebang",
             "bin/termux-reset", "bin/termux-exec-ld-preload-lib", "bin/termux-change-repo",
             "bin/termux-restore", "etc/profile.d/init-termux-properties.sh",
@@ -102,8 +114,12 @@ final class TermuxInstaller {
                 original = readBootstrapText(input);
             }
             String text = new String(original, StandardCharsets.UTF_8);
-            if (text.indexOf('\0') >= 0 || !text.contains(oldPrefix)) continue;
-            replaceBootstrapText(file, text.replace(oldPrefix, newPrefix).getBytes(StandardCharsets.UTF_8));
+            if (text.indexOf('\0') >= 0) continue;
+            String repairedText = text;
+            for (String[] replacement : replacements)
+                repairedText = repairedText.replace(replacement[0], replacement[1]);
+            if (repairedText.equals(text)) continue;
+            replaceBootstrapText(file, repairedText.getBytes(StandardCharsets.UTF_8));
             repaired = true;
         }
         if (repaired) {
@@ -117,7 +133,7 @@ final class TermuxInstaller {
             }
         }
         try (FileOutputStream output = new FileOutputStream(marker)) {
-            output.write("1\n".getBytes(StandardCharsets.UTF_8));
+            output.write("3\n".getBytes(StandardCharsets.UTF_8));
         }
     }
 

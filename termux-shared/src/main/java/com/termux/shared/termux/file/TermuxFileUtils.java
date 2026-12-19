@@ -367,7 +367,6 @@ public class TermuxFileUtils {
             .append(" '" + TermuxConstants.TERMUX_FILES_DIR_PATH + "'")
             .append(" '" + filesDir + "'")
             .append(" '/data/user/0/" + TermuxConstants.TERMUX_PACKAGE_NAME + "/files'")
-            .append(" '/data/user/" + TermuxConstants.TERMUX_PACKAGE_NAME + "/files'")
             .append(" '" + TermuxConstants.TERMUX_STAGING_PREFIX_DIR_PATH + "'")
             .append(" '" + TermuxConstants.TERMUX_PREFIX_DIR_PATH + "'")
             .append(" '" + TermuxConstants.TERMUX_HOME_DIR_PATH + "'")
