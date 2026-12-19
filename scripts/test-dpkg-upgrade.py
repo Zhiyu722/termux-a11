@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the Rust wrapper against real dpkg archives in an isolated database."""
 import os
+import hashlib
 from pathlib import Path
 import shlex
 import shutil
@@ -20,7 +21,9 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-upgrade-') as temporary:
     helpers = prefix / 'libexec/zhiyu-dpkg-helpers'
     helpers.mkdir()
     for name in ('dpkg-deb', 'dpkg-split'):
-        (helpers / name).symlink_to(shutil.which(name))
+        shutil.copyfile(shutil.which(name), tools / name)
+        (tools / name).chmod(0o700)
+        (helpers / name).symlink_to(tools / name)
     (prefix / 'bin').mkdir()
     shutil.copyfile(wrapper, prefix / 'libexec/zhiyu-dpkg')
     admin = prefix / 'var/lib/dpkg'
@@ -46,13 +49,39 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-upgrade-') as temporary:
             (payload / name).write_text('broken official tool ' + version)
         (payload / 'config').write_text('/data/data/com.termux/files/usr/etc/dpkg\n')
         (payload / 'config-link').symlink_to('/data/data/com.termux/files/usr/bin/config')
+        # Exercise tools while dpkg is still running, before the wrapper's
+        # final restoration can hide a broken self-upgrade.
+        (control / 'postinst').write_text('#!/bin/sh\nset -eu\ncmp ' +
+            shlex.quote(str(prefix / 'bin/dpkg')) + ' ' +
+            shlex.quote(str(prefix / 'libexec/zhiyu-dpkg')) + '\n' +
+            shlex.quote(str(prefix / 'bin/dpkg-deb')) + ' --version >/dev/null\n')
+        (control / 'postinst').chmod(0o755)
+        (control / 'md5sums').write_text('0' * 32 + '  data/data/com.termux/files/usr/bin/config\n')
         archive = root / ('input-' + version + '.deb')
         subprocess.run([dpkg_deb, '--build', str(stage), str(archive)], check=True)
-        subprocess.run([str(wrapper), '--install=' + str(archive)], env=environment, check=True)
+        extra_stage = root / ('extra-' + version)
+        extra_control = extra_stage / 'DEBIAN'
+        extra_control.mkdir(parents=True)
+        (extra_control / 'control').write_text('Package: zhiyu-after-dpkg\nVersion: ' + version +
+            '\nArchitecture: all\nMaintainer: Test <test@example.invalid>\nDescription: second archive\n')
+        extra_payload = extra_stage / 'data/data/com.termux/files/usr/bin/after-dpkg'
+        extra_payload.parent.mkdir(parents=True)
+        extra_payload.write_text('second archive ' + version)
+        extra_archive = root / ('extra-' + version + '.deb')
+        subprocess.run([dpkg_deb, '--build', str(extra_stage), str(extra_archive)], check=True)
+        subprocess.run([str(wrapper), '--install=' + str(archive), str(extra_archive)],
+            env=environment, check=True)
+        assert (prefix / 'bin/after-dpkg').read_text() == 'second archive ' + version
         assert (prefix / 'bin/dpkg').read_bytes() == wrapper.read_bytes()
         assert (prefix / 'bin/config').read_text() == str(prefix / 'etc/dpkg') + '\n'
         assert os.readlink(prefix / 'bin/config-link') == str(prefix / 'bin/config')
+        checksums = (admin / 'info/zhiyu-path-regression.md5sums').read_text()
+        digest = hashlib.md5((prefix / 'bin/config').read_bytes()).hexdigest()
+        assert digest + '  ' + str(prefix / 'bin/config').lstrip('/') in checksums
     subprocess.run([str(wrapper), '--configure', '-a'], env=environment, check=True)
     subprocess.run([str(prefix / 'bin/dpkg'), '--configure', '-a'], env=environment, check=True)
+    broken = root / 'broken.deb'
+    broken.write_bytes(b'not a Debian archive')
+    assert subprocess.run([str(wrapper), '--install', str(broken)], env=environment).returncode != 0
     assert not list(root.glob('zhiyu-dpkg-*')), 'wrapper leaked transaction directories'
     print('PASS: fresh install, repeated upgrade, native tool restoration, paths and configure')

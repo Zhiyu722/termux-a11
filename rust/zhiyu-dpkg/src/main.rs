@@ -13,13 +13,25 @@ const DEFAULT_NEW_ROOT: &str = "/data/data/com.zhiyu.termux";
 const MAINTAINER_SCRIPTS: [&str; 4] = ["preinst", "postinst", "prerm", "postrm"];
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("zhiyu-dpkg: {error}");
-        std::process::exit(2);
+    let code = match run() {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("zhiyu-dpkg: {error}");
+            2
+        }
+    };
+    std::process::exit(code);
+}
+
+struct TransactionDirectory(PathBuf);
+
+impl Drop for TransactionDirectory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-fn run() -> io::Result<()> {
+fn run() -> io::Result<i32> {
     let prefix = env::var_os("TERMUX_PREFIX")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/data/data/com.zhiyu.termux/files/usr"));
@@ -40,10 +52,11 @@ fn run() -> io::Result<()> {
     let input_args: Vec<OsString> = env::args_os().skip(1).collect();
     if input_args.is_empty() {
         let status = invoke_dpkg(&dpkg, &[], &prefix)?;
-        std::process::exit(status.code().unwrap_or(1));
+        return Ok(status.code().unwrap_or(1));
     }
 
-    let temp_root = unique_temp_root()?;
+    let transaction = TransactionDirectory(unique_temp_root()?);
+    let temp_root = &transaction.0;
     let mut rewritten_args = Vec::with_capacity(input_args.len());
     let mut package_index = 0usize;
 
@@ -72,8 +85,7 @@ fn run() -> io::Result<()> {
     // with ELF files compiled for com.termux. Restore our source-built tools
     // even when the package transaction failed, before the next apt invocation.
     restore_private_tools(&prefix)?;
-    let _ = fs::remove_dir_all(&temp_root);
-    std::process::exit(status.code().unwrap_or(1));
+    Ok(status.code().unwrap_or(1))
 }
 
 fn unique_temp_root() -> io::Result<PathBuf> {
@@ -161,6 +173,13 @@ fn rewrite_package(
 
     rewrite_tree(&data, new_root)?;
     rewrite_tree(&control, new_root)?;
+    protect_package_tools(&data, prefix)?;
+    // Rewritten paths and protected tools invalidate the upstream checksums.
+    // Let dpkg compute checksums from the actual unpacked payload instead.
+    let checksums = control.join("md5sums");
+    if checksums.is_file() {
+        fs::remove_file(checksums)?;
+    }
     for script in MAINTAINER_SCRIPTS {
         let path = control.join(script);
         if path.is_file() {
@@ -192,6 +211,33 @@ fn rewrite_package(
         ),
         Err(error) => Err(error),
     }
+}
+
+fn protect_package_tools(data: &Path, prefix: &Path) -> io::Result<()> {
+    let tools = prefix.join("libexec/zhiyu-private-tools");
+    if !tools.is_dir() {
+        return Ok(());
+    }
+    let payload_bin = data.join(prefix.strip_prefix("/").map_err(|error|
+        io::Error::new(io::ErrorKind::InvalidInput, error))?).join("bin");
+    for entry in fs::read_dir(tools)? {
+        let entry = entry?;
+        let destination = payload_bin.join(entry.file_name());
+        if !entry.file_type()?.is_file() || !destination.exists() {
+            continue;
+        }
+        let source = if entry.file_name() == "dpkg" {
+            prefix.join("libexec/zhiyu-dpkg")
+        } else {
+            entry.path()
+        };
+        // Remove a payload symlink before copying, so its target is never
+        // followed into the live prefix or another file in the archive.
+        fs::remove_file(&destination)?;
+        fs::copy(source, &destination)?;
+        fs::set_permissions(destination, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
 }
 
 fn move_or_merge(from: &Path, to: &Path) -> io::Result<()> {
