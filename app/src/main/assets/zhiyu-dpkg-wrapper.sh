@@ -81,4 +81,6 @@ for argument in "$@"; do
     esac
 done
 
-exec "$real_dpkg" "${rewritten[@]}"
+"$real_dpkg" "${rewritten[@]}"
+status=$?
+exit "$status"

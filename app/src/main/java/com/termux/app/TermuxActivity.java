@@ -161,6 +161,17 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
      */
     private boolean mIsVisible;
 
+    /** If the activity is currently resumed and can show an update prompt. */
+    private boolean mIsResumed;
+
+    /** Prevent duplicate delayed update checks during one resumed activity instance. */
+    private boolean mUpdateCheckScheduled;
+    private final Runnable mUpdateCheckRunnable = () -> {
+        mUpdateCheckScheduled = false;
+        if (!mIsVisible || !mIsResumed || mTermuxService == null || isFinishing() || isDestroyed()) return;
+        TermuxUpdateChecker.check(this);
+    };
+
     /**
      * If onResume() was called after onCreate().
      */
@@ -280,7 +291,6 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                 Error error = ReportActivity.deleteReportInfoFilesOlderThanXDays(app, 14, true);
                 if (error != null) Logger.logErrorExtended(LOG_TAG, error.toString());
             }, "TermuxAfterDraw").start();
-            scheduleUpdateCheck();
         }));
 
         // On Android 11+ the app needs either the legacy storage permission (READ/WRITE_EXTERNAL_STORAGE,
@@ -371,6 +381,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         if (mIsInvalidState) return;
 
+        mIsResumed = true;
+        scheduleUpdateCheck();
+
         if (mTermuxTerminalSessionActivityClient != null)
             mTermuxTerminalSessionActivityClient.onResume();
 
@@ -393,6 +406,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (mIsInvalidState) return;
 
         mIsVisible = false;
+        mIsResumed = false;
+        getWindow().getDecorView().removeCallbacks(mUpdateCheckRunnable);
+        mUpdateCheckScheduled = false;
         application().cancelWhenReady(attachWhenReady);
 
         if (mTermuxTerminalSessionActivityClient != null)
@@ -412,6 +428,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         super.onDestroy();
 
         Logger.logDebug(LOG_TAG, "onDestroy");
+
+        getWindow().getDecorView().removeCallbacks(mUpdateCheckRunnable);
+        mUpdateCheckScheduled = false;
 
         if (mIsInvalidState) return;
 
@@ -504,9 +523,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     private void scheduleUpdateCheck() {
-        getWindow().getDecorView().postDelayed(() -> {
-            if (!isFinishing() && !isDestroyed()) TermuxUpdateChecker.check(this);
-        }, 5000L);
+        if (mUpdateCheckScheduled || !mIsVisible || !mIsResumed || mTermuxService == null) return;
+        mUpdateCheckScheduled = true;
+        getWindow().getDecorView().postDelayed(mUpdateCheckRunnable, 5000L);
     }
 
     @Override

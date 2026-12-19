@@ -63,12 +63,12 @@
     <string name="action_create_named_session_confirm">Create</string>
 
     <string name="action_toggle_soft_keyboard">Keyboard</string>
-    <string name="update_available_title">New version available</string>
-    <string name="update_available_message">Version %1$s is available.</string>
-    <string name="update_available_later">Later</string>
-    <string name="update_available_ignore">Ignore this version</string>
-    <string name="update_available_download">Download update</string>
-    <string name="update_available_open_failed">No browser is available to open the update link.</string>
+    <string name="update_available_title">发现新版本</string>
+    <string name="update_available_message">发现版本 %1$s。</string>
+    <string name="update_available_later">稍后</string>
+    <string name="update_available_ignore">忽略此版本</string>
+    <string name="update_available_download">下载更新</string>
+    <string name="update_available_open_failed">没有可打开更新链接的浏览器。</string>
 
     <string name="msg_enabling_terminal_toolbar">Enabling Terminal Toolbar</string>
     <string name="msg_disabling_terminal_toolbar">Disabling Terminal Toolbar</string>

@@ -18,6 +18,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Checks the public Gitee update manifest without delaying terminal startup. */
 final class TermuxUpdateChecker {
@@ -26,27 +28,35 @@ final class TermuxUpdateChecker {
         "https://gitee.com/Zhiyu722/termux-a11/raw/master/update.json";
     private static final String PREFS = "zhiyu_update_checker";
     private static final String LAST_CHECK = "last_check_ms";
+    private static final String LAST_CHECK_SUCCEEDED = "last_check_succeeded";
     private static final String DISMISSED_VERSION = "dismissed_version";
-    private static final long CHECK_INTERVAL_MS = 24L * 60L * 60L * 1000L;
+    private static final long SUCCESS_INTERVAL_MS = 24L * 60L * 60L * 1000L;
+    private static final long FAILURE_INTERVAL_MS = 60L * 60L * 1000L;
     private static final int MAX_RESPONSE_BYTES = 64 * 1024;
+    private static final AtomicBoolean CHECK_IN_FLIGHT = new AtomicBoolean();
 
     private TermuxUpdateChecker() {}
 
     static void check(Activity activity) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed() ||
+            !(activity instanceof TermuxActivity) || !((TermuxActivity) activity).isVisible() ||
             !TermuxConstants.TERMUX_PREFIX_DIR.isDirectory()) return;
 
         Context context = activity.getApplicationContext();
         android.content.SharedPreferences preferences =
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         long now = System.currentTimeMillis();
-        if (now - preferences.getLong(LAST_CHECK, 0L) < CHECK_INTERVAL_MS) return;
-        preferences.edit().putLong(LAST_CHECK, now).apply();
+        long interval = preferences.getBoolean(LAST_CHECK_SUCCEEDED, false) ?
+            SUCCESS_INTERVAL_MS : FAILURE_INTERVAL_MS;
+        if (now - preferences.getLong(LAST_CHECK, 0L) < interval ||
+            !CHECK_IN_FLIGHT.compareAndSet(false, true)) return;
+        preferences.edit().putLong(LAST_CHECK, now).putBoolean(LAST_CHECK_SUCCEEDED, false).apply();
 
         new Thread(() -> {
             try {
                 JSONObject update = fetchManifest();
                 if (update == null) return;
+                preferences.edit().putBoolean(LAST_CHECK_SUCCEEDED, true).apply();
                 int versionCode = update.optInt("versionCode", 0);
                 String versionName = update.optString("versionName", "");
                 String apkUrl = update.optString("apkUrl", "");
@@ -56,6 +66,8 @@ final class TermuxUpdateChecker {
                 activity.runOnUiThread(() -> showUpdateDialog(activity, preferences, versionCode, versionName, apkUrl, notes));
             } catch (Exception e) {
                 Logger.logDebug(LOG_TAG, "Update check skipped: " + e.getMessage());
+            } finally {
+                CHECK_IN_FLIGHT.set(false);
             }
         }, "TermuxUpdateChecker").start();
     }
@@ -88,8 +100,10 @@ final class TermuxUpdateChecker {
     private static boolean isAllowedApkUrl(String value) {
         try {
             Uri uri = Uri.parse(value);
+            String path = uri.getPath();
             return "https".equalsIgnoreCase(uri.getScheme()) &&
-                "gitee.com".equalsIgnoreCase(uri.getHost());
+                "gitee.com".equalsIgnoreCase(uri.getHost()) && path != null &&
+                path.toLowerCase(Locale.US).startsWith("/zhiyu722/termux-a11/releases/download/");
         } catch (Exception ignored) {
             return false;
         }
@@ -97,7 +111,8 @@ final class TermuxUpdateChecker {
 
     private static void showUpdateDialog(Activity activity, android.content.SharedPreferences preferences,
                                          int versionCode, String versionName, String apkUrl, String notes) {
-        if (activity.isFinishing() || activity.isDestroyed()) return;
+        if (activity.isFinishing() || activity.isDestroyed() ||
+            !(activity instanceof TermuxActivity) || !((TermuxActivity) activity).isVisible()) return;
         String message = activity.getString(R.string.update_available_message,
             versionName.length() == 0 ? Integer.toString(versionCode) : versionName);
         if (notes.length() != 0) message += "\n\n" + notes;
