@@ -100,6 +100,9 @@ final class TermuxInstaller {
         File privateTools = new File(libexec, "zhiyu-private-tools");
         if (!privateTools.isDirectory() && !privateTools.mkdirs())
             throw new IOException("Could not create private package tools directory");
+        File helpers = new File(libexec, "zhiyu-dpkg-helpers");
+        if (!helpers.isDirectory() && !helpers.mkdirs())
+            throw new IOException("Could not create private package helpers directory");
         String[] toolNames = {"dpkg", "dpkg-deb", "dpkg-query", "dpkg-divert",
             "dpkg-trigger", "dpkg-split", "update-alternatives", "start-stop-daemon"};
         for (String tool : toolNames) {
@@ -107,6 +110,8 @@ final class TermuxInstaller {
             copyAssetAtomically(context, asset, new File(privateTools, tool), 0700);
             copyAssetAtomically(context, tool.equals("dpkg") ? wrapperAsset : asset,
                 new File(TERMUX_PREFIX_DIR, "bin/" + tool), 0700);
+            if (!tool.equals("dpkg"))
+                copyAssetAtomically(context, asset, new File(helpers, tool), 0700);
         }
         File profileParts = new File(TERMUX_PREFIX_DIR, "etc/profile.d");
         if (!profileParts.isDirectory() && !profileParts.mkdirs())

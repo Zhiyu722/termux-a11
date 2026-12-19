@@ -350,6 +350,12 @@ fn invoke_dpkg(program: &Path, args: &[OsString], prefix: &Path) -> io::Result<E
     // Archive members already contain data/data/com.zhiyu.termux, so keep
     // the installation root at / to avoid duplicating that prefix.
     command.args(args);
+    // dpkg execs dpkg-deb and dpkg-split through PATH between archive
+    // extractions. Keep them private even halfway through its own upgrade.
+    let mut search = prefix.join("libexec/zhiyu-dpkg-helpers").into_os_string();
+    search.push(":");
+    search.push(env::var_os("PATH").unwrap_or_else(|| prefix.join("bin").into_os_string()));
+    command.env("PATH", search);
     set_library_environment(&mut command, prefix);
     command.status()
 }

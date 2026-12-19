@@ -17,6 +17,10 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-upgrade-') as temporary:
     prefix = private / 'files/usr'
     tools = prefix / 'libexec/zhiyu-private-tools'
     tools.mkdir(parents=True)
+    helpers = prefix / 'libexec/zhiyu-dpkg-helpers'
+    helpers.mkdir()
+    for name in ('dpkg-deb', 'dpkg-split'):
+        (helpers / name).symlink_to(shutil.which(name))
     (prefix / 'bin').mkdir()
     shutil.copyfile(wrapper, prefix / 'libexec/zhiyu-dpkg')
     admin = prefix / 'var/lib/dpkg'
@@ -38,7 +42,8 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-upgrade-') as temporary:
         payload = stage / 'data/data/com.termux/files/usr/bin'
         payload.mkdir(parents=True)
         # Simulate an upstream dpkg upgrade replacing the user-facing tool.
-        (payload / 'dpkg').write_text('broken official tool ' + version)
+        for name in ('dpkg', 'dpkg-deb', 'dpkg-split'):
+            (payload / name).write_text('broken official tool ' + version)
         (payload / 'config').write_text('/data/data/com.termux/files/usr/etc/dpkg\n')
         (payload / 'config-link').symlink_to('/data/data/com.termux/files/usr/bin/config')
         archive = root / ('input-' + version + '.deb')
