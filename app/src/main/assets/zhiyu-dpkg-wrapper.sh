@@ -63,11 +63,43 @@ rewrite_deb() {
     done < <(find "$data" "$control" -type l -print0)
 
     # Rewrite text control scripts and text payloads. Binary files are skipped.
+    #
+    # Do not use `sed -i` here. Android's sed tries to assign an SELinux
+    # creation context to its temporary file, which is denied for an app's
+    # private data directory and produces one warning for every text file.
+    # Streaming sed output into a temporary file and copying it back keeps the
+    # original inode/context and avoids that warning.
+    rewrite_text_file() {
+        local file="$1"
+        local temporary
+        # Keep generated files outside data/control so the find pipeline cannot
+        # discover and rewrite its own temporary file.
+        temporary=$(mktemp "$temp_root/rewrite.XXXXXX")
+        if ! sed "s|$old_root|$new_root|g" "$file" > "$temporary"; then
+            rm -f "$temporary"
+            return 1
+        fi
+        if ! cat "$temporary" > "$file"; then
+            rm -f "$temporary"
+            return 1
+        fi
+        rm -f "$temporary"
+    }
     while IFS= read -r -d '' file; do
         if grep -Iq . "$file"; then
-            sed -i "s|$old_root|$new_root|g" "$file"
+            rewrite_text_file "$file"
         fi
     done < <(find "$data" "$control" -type f -size -4M -print0)
+
+    # dpkg requires maintainer scripts to be executable. Some third-party
+    # archives lose the executable bit while being repacked, so restore it
+    # before copying the control directory into the rewritten archive.
+    for script in preinst postinst prerm postrm; do
+        if [ -f "$control/$script" ]; then
+            chmod 0755 "$control/$script"
+        fi
+    done
+
     mkdir -p "$data/DEBIAN"
     cp -a "$control"/. "$data/DEBIAN/"
     "$dpkg_deb" -b --root-owner-group "$data" "$slot" >/dev/null
