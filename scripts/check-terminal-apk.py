@@ -15,6 +15,18 @@ if not sys.argv[1:]:
     raise SystemExit('Expected at least one APK')
 for apk in sys.argv[1:]:
     with zipfile.ZipFile(apk) as package, tempfile.TemporaryDirectory() as tmp:
+        runtime = 'assets/zhiyu-private-runtime/'
+        entries = package.read(runtime + 'manifest').decode().splitlines()
+        required = {'bin/apt', 'bin/apt-get', 'lib/libapt-pkg.so',
+                    'lib/libapt-private.so', 'lib/apt/methods/https'}
+        if not required.issubset(entries):
+            raise SystemExit('APK is missing protected APT runtime files')
+        for entry in entries:
+            data = package.read(runtime + entry)
+            if b'/data/data/com.termux' in data:
+                raise SystemExit(f'APK APT runtime still uses the original prefix: {entry}')
+        if not package.read('assets/zhiyu-dpkg').startswith(b'\x7fELF'):
+            raise SystemExit('APK must include the Rust package-manager entry')
         lib = Path(tmp) / 'libtermux.so'
         lib.write_bytes(package.read('lib/arm64-v8a/libtermux.so'))
         hdr = subprocess.check_output(['readelf', '-h', lib], text=True)

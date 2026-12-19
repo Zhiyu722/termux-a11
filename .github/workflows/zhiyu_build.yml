@@ -107,6 +107,7 @@ jobs:
           cargo test --locked --manifest-path rust/zhiyu-dpkg/Cargo.toml
           cargo build --locked --manifest-path rust/zhiyu-dpkg/Cargo.toml
           sudo python3 scripts/test-dpkg-upgrade.py
+          sudo python3 scripts/test-apt-upgrade.py
           cargo build --locked --manifest-path rust/termux-core/Cargo.toml
           cc -Wall -Wextra -Werror -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
             terminal-emulator/src/test/native/wait-for-test.c -Lrust/termux-core/target/debug \

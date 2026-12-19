@@ -113,6 +113,29 @@ final class TermuxInstaller {
             if (!tool.equals("dpkg"))
                 copyAssetAtomically(context, asset, new File(helpers, tool), 0700);
         }
+        // Android asset copying is the only bridge here; runtime dispatch and
+        // transaction protection are implemented in the Rust wrapper.
+        try (BufferedReader input = new BufferedReader(new InputStreamReader(
+                context.getAssets().open("zhiyu-private-runtime/manifest"), StandardCharsets.UTF_8))) {
+            String relative;
+            while ((relative = input.readLine()) != null) {
+                if (relative.isEmpty() || relative.startsWith("/") || relative.contains(".."))
+                    throw new IOException("Invalid private runtime asset path");
+                File saved = new File(libexec, "zhiyu-private-runtime/" + relative);
+                File installed = new File(TERMUX_PREFIX_DIR, relative);
+                if (!saved.getParentFile().isDirectory() && !saved.getParentFile().mkdirs())
+                    throw new IOException("Could not create protected APT directory");
+                if (!installed.getParentFile().isDirectory() && !installed.getParentFile().mkdirs())
+                    throw new IOException("Could not create APT runtime directory");
+                String asset = "zhiyu-private-runtime/" + relative;
+                copyAssetAtomically(context, asset, saved, 0700);
+                boolean rustEntry = relative.startsWith("bin/") && !relative.equals("bin/apt-key")
+                    && wrapperAsset.equals("zhiyu-dpkg");
+                copyAssetAtomically(context, rustEntry ? wrapperAsset : asset, installed, 0700);
+            }
+        }
+        copyAssetAtomically(context, "zhiyu-private-runtime/manifest",
+            new File(libexec, "zhiyu-private-runtime/manifest"), 0600);
         File profileParts = new File(TERMUX_PREFIX_DIR, "etc/profile.d");
         if (!profileParts.isDirectory() && !profileParts.mkdirs())
             throw new IOException("Could not create shell profile directory");

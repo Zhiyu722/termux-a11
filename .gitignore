@@ -48,3 +48,4 @@ app/src/main/assets/zhiyu-private-tools/
 
 __pycache__/
 *.pyc
+app/src/main/assets/zhiyu-private-runtime/

@@ -35,6 +35,21 @@ fn run() -> io::Result<i32> {
     let prefix = env::var_os("TERMUX_PREFIX")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/data/data/com.zhiyu.termux/files/usr"));
+    let entry = env::args_os().next().and_then(|p| Path::new(&p).file_name().map(OsString::from));
+    if let Some(name) = entry.as_deref().and_then(|n| n.to_str()) {
+        if is_apt_entry(name) {
+            restore_private_runtime(&prefix)?;
+            let backend = prefix.join("libexec/zhiyu-private-runtime/bin").join(name);
+            let mut command = Command::new(backend);
+            command.args(env::args_os().skip(1));
+            // Enforce the translation entry even if an old user apt.conf
+            // still points directly at the native backend.
+            command.arg("-o").arg(format!("Dir::Bin::dpkg={}",
+                prefix.join("libexec/zhiyu-dpkg").display()));
+            set_library_environment(&mut command, &prefix);
+            return Ok(command.status()?.code().unwrap_or(1));
+        }
+    }
     let new_root = env::var("TERMUX_PRIVATE_ROOT").unwrap_or_else(|_| {
         prefix
             .parent()
@@ -85,6 +100,7 @@ fn run() -> io::Result<i32> {
     // with ELF files compiled for com.termux. Restore our source-built tools
     // even when the package transaction failed, before the next apt invocation.
     restore_private_tools(&prefix)?;
+    restore_private_runtime(&prefix)?;
     Ok(status.code().unwrap_or(1))
 }
 
@@ -131,7 +147,9 @@ fn package_contains_old_root(dpkg_deb: &Path, package: &Path, prefix: &Path) -> 
     }
     let listing = String::from_utf8_lossy(&output.stdout);
     Ok(listing.contains("/data/data/com.termux/")
-        || listing.contains("data/data/com.termux/"))
+        || listing.contains("data/data/com.termux/")
+        || listing.split_whitespace().any(|word|
+            word.trim_start_matches("./") == "data/data/com.termux"))
 }
 
 fn rewrite_package(
@@ -174,6 +192,7 @@ fn rewrite_package(
     rewrite_tree(&data, new_root)?;
     rewrite_tree(&control, new_root)?;
     protect_package_tools(&data, prefix)?;
+    protect_package_runtime(&data, prefix)?;
     // Rewritten paths and protected tools invalidate the upstream checksums.
     // Let dpkg compute checksums from the actual unpacked payload instead.
     let checksums = control.join("md5sums");
@@ -203,14 +222,87 @@ fn rewrite_package(
     set_library_environment(&mut build_command, prefix);
     let built = build_command.status();
     match built {
-        Ok(status) if status.success() => Ok(()),
-        Ok(_) => run_checked(
-            dpkg_deb,
-            &[OsString::from("-b"), data.as_os_str().to_owned(), output.as_os_str().to_owned()],
-            prefix,
-        ),
+        Ok(status) if status.success() => validate_rewritten_package(dpkg_deb, output, prefix),
+        Ok(_) => {
+            run_checked(dpkg_deb,
+                &[OsString::from("-b"), data.as_os_str().to_owned(), output.as_os_str().to_owned()],
+                prefix)?;
+            validate_rewritten_package(dpkg_deb, output, prefix)
+        },
         Err(error) => Err(error),
     }
+}
+
+fn validate_rewritten_package(dpkg_deb: &Path, package: &Path, prefix: &Path) -> io::Result<()> {
+    if package_contains_old_root(dpkg_deb, package, prefix)? {
+        return Err(io::Error::new(io::ErrorKind::InvalidData,
+            "rewritten archive still contains the official app directory; refusing to unpack"));
+    }
+    Ok(())
+}
+
+fn is_apt_entry(name: &str) -> bool {
+    matches!(name, "apt" | "apt-get" | "apt-cache" | "apt-config" | "apt-mark" | "apt-ftparchive")
+}
+
+fn runtime_entries(prefix: &Path) -> io::Result<Vec<PathBuf>> {
+    let manifest = prefix.join("libexec/zhiyu-private-runtime/manifest");
+    let contents = match fs::read_to_string(manifest) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    contents.lines().map(|line| {
+        let path = Path::new(line);
+        if path.as_os_str().is_empty() || path.components().any(|c|
+            !matches!(c, std::path::Component::Normal(_))) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid private runtime path"));
+        }
+        Ok(path.to_path_buf())
+    }).collect()
+}
+
+fn runtime_source(prefix: &Path, relative: &Path) -> PathBuf {
+    if relative.parent() == Some(Path::new("bin")) &&
+        relative.file_name().and_then(|s| s.to_str()).map(is_apt_entry).unwrap_or(false) {
+        prefix.join("libexec/zhiyu-dpkg")
+    } else {
+        prefix.join("libexec/zhiyu-private-runtime").join(relative)
+    }
+}
+
+fn protect_package_runtime(data: &Path, prefix: &Path) -> io::Result<()> {
+    let payload = data.join(prefix.strip_prefix("/").map_err(|e|
+        io::Error::new(io::ErrorKind::InvalidInput, e))?);
+    for relative in runtime_entries(prefix)? {
+        let destination = payload.join(&relative);
+        if fs::symlink_metadata(&destination).is_ok() {
+            fs::remove_file(&destination)?;
+            fs::copy(runtime_source(prefix, &relative), &destination)?;
+            fs::set_permissions(destination, fs::Permissions::from_mode(0o700))?;
+        }
+    }
+    Ok(())
+}
+
+fn restore_private_runtime(prefix: &Path) -> io::Result<()> {
+    for relative in runtime_entries(prefix)? {
+        let destination = prefix.join(&relative);
+        let source = runtime_source(prefix, &relative);
+        // Avoid replacing tools already executing and unnecessary writes on
+        // ordinary apt queries. Rename only when content actually changed.
+        if fs::symlink_metadata(&destination).map(|m| m.is_file()).unwrap_or(false)
+            && fs::read(&destination)? == fs::read(&source)? {
+            continue;
+        }
+        if let Some(parent) = destination.parent() { fs::create_dir_all(parent)?; }
+        let temporary = destination.with_extension(format!("zhiyu-{}", std::process::id()));
+        fs::copy(source, &temporary)?;
+        fs::set_permissions(&temporary, fs::Permissions::from_mode(0o700))?;
+        fs::rename(temporary, destination)?;
+    }
+    Ok(())
+
 }
 
 fn protect_package_tools(data: &Path, prefix: &Path) -> io::Result<()> {
@@ -420,6 +512,16 @@ fn invoke_dpkg(program: &Path, args: &[OsString], prefix: &Path) -> io::Result<E
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detects_an_old_root_directory_without_a_trailing_slash() {
+        let root = unique_temp_root().unwrap();
+        let tool = root.join("listing");
+        fs::write(&tool, b"#!/bin/sh\nprintf '%s\\n' 'drwx------ root/root 0 ./data/data/com.termux'\n").unwrap();
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(package_contains_old_root(&tool, Path::new("input.deb"), &root).unwrap());
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn install_option_retains_option_when_archive_is_rewritten() {

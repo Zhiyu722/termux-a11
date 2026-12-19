@@ -82,3 +82,29 @@ with zipfile.ZipFile(archive) as source:
         if not data.startswith(b'\x7fELF') or old_data_dir in data:
             raise SystemExit(f'{name} is not a private-prefix ELF build')
         (assets / name).write_bytes(data)
+
+# APT itself must remain a private-prefix build too. An upstream apt upgrade
+# can otherwise restore compiled-in config paths and bypass zhiyu-dpkg.
+runtime_assets = root.parent / 'app/src/main/assets/zhiyu-private-runtime'
+runtime_assets.mkdir(exist_ok=True)
+with zipfile.ZipFile(archive) as source:
+    names = set(source.namelist())
+    paths = {n for n in names if not n.endswith('/') and (
+        n.startswith('bin/apt') or n.startswith('lib/apt/') or
+        n in ('lib/libapt-pkg.so', 'lib/libapt-private.so'))}
+    aliases = {}
+    for line in source.read('SYMLINKS.txt').decode().splitlines():
+        target, path = line.split('←', 1)
+        path = path.removeprefix('./')
+        if path.startswith('lib/apt/'):
+            aliases[path] = str(Path(path).parent / target)
+            paths.add(path)
+    for path in sorted(paths):
+        data = source.read(aliases.get(path, path))
+        if old_data_dir in data:
+            raise SystemExit(f'{path} is not a private-prefix APT build')
+        destination = runtime_assets / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(data)
+    (runtime_assets / 'manifest').write_text(''.join(p + '\n' for p in sorted(paths)))
+print(f'Staged {len(paths)} protected APT runtime files')
