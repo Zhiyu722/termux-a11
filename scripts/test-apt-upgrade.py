@@ -40,6 +40,7 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-apt-upgrade-') as temporary:
     etc = root / 'etc'
     (etc / 'apt.conf.d').mkdir(parents=True)
     (etc / 'sources.list.d').mkdir()
+    (etc / 'preferences.d').mkdir()
     (etc / 'sources.list').touch()
     for relative in ('state/lists/partial', 'cache/archives/partial', 'log'):
         (root / relative).mkdir(parents=True)
@@ -80,7 +81,7 @@ Description: APT entry and self upgrade regression
         (control / 'postinst').chmod(0o755)
         archive = root / ('regression-' + version + '.deb')
         subprocess.run(['dpkg-deb', '--build', str(stage), str(archive)], check=True)
-        subprocess.run([str(prefix / 'bin/apt-get'), '-y', '--no-download', 'install', str(archive)],
+        subprocess.run([str(prefix / 'bin/apt-get'), '-y', 'install', str(archive)],
             env=env, check=True)
         assert (prefix / 'bin/apt-get').read_bytes() == wrapper.read_bytes()
         assert (prefix / 'lib/libapt-pkg.so').read_text() == 'protected private APT library'
