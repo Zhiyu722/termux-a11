@@ -7,7 +7,8 @@ import shutil
 import subprocess
 import tempfile
 
-wrapper = Path('rust/zhiyu-dpkg/target/debug/zhiyu-dpkg').resolve()
+wrapper = Path(os.environ.get('ZHIYU_TEST_WRAPPER',
+    'rust/zhiyu-dpkg/target/debug/zhiyu-dpkg')).resolve()
 with tempfile.TemporaryDirectory(prefix='zhiyu-apt-upgrade-') as temporary:
     root = Path(temporary)
     private = root / 'com.zhiyu.termux'
@@ -33,7 +34,7 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-apt-upgrade-') as temporary:
     (admin / 'updates').mkdir(parents=True)
     (admin / 'status').touch()
     native = tools / 'dpkg'
-    native.write_text('#!/bin/sh\nexec ' + shlex.quote(shutil.which('dpkg')) +
+    native.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" >> " + shlex.quote(str(root / 'native-arguments')) + '\nexec ' + ' '.join(map(shlex.quote, [shutil.which('python3'), str(Path('scripts/guard-test-dpkg.py').resolve()), shutil.which('dpkg'), shutil.which('dpkg-deb')])) +
         ' --force-not-root --force-bad-path --log=' + shlex.quote(str(root / 'dpkg.log')) +
         ' --admindir=' + shlex.quote(str(admin)) + ' "$@"\n')
     native.chmod(0o700)
@@ -53,6 +54,9 @@ Dir::Log "{root}/log";
 Dir::Bin::dpkg "/this/legacy/setting/must/be/overridden";
 APT::Sandbox::User "root";
 APT::Get::List-Cleanup "false";
+DPkg::Install::Recursive "true";
+DPkg::Install::Recursive::Force "true";
+DPkg::Install::Recursive::Minimum "5";
 ''')
     env = dict(os.environ, TERMUX_PREFIX=str(prefix), TERMUX_PRIVATE_ROOT=str(private),
         TMPDIR=str(root), APT_CONFIG=str(config))
@@ -67,6 +71,7 @@ Version: {version}
 Architecture: all
 Maintainer: Test <test@example.invalid>
 Description: APT entry and self upgrade regression
+Depends: {', '.join('zhiyu-batch-' + str(i) + ' (= ' + version + ')' for i in range(6))}
 ''')
         payload = stage / 'data/data/com.termux/files/usr'
         (payload / 'bin').mkdir(parents=True)
@@ -81,10 +86,28 @@ Description: APT entry and self upgrade regression
         (control / 'postinst').chmod(0o755)
         archive = root / ('regression-' + version + '.deb')
         subprocess.run(['dpkg-deb', '--build', str(stage), str(archive)], check=True)
-        subprocess.run([str(prefix / 'bin/apt-get'), '-y', 'install', str(archive)],
+        archives = [str(archive)]
+        for index in range(6):
+            dependency = root / ('dependency-' + version + '-' + str(index))
+            (dependency / 'DEBIAN').mkdir(parents=True)
+            (dependency / 'DEBIAN/control').write_text(
+                f'Package: zhiyu-batch-{index}\nVersion: {version}\nArchitecture: all\n'
+                'Maintainer: Test <test@example.invalid>\nDescription: batch regression\n')
+            data = dependency / f'data/data/com.termux/files/usr/bin/batch-{index}'
+            data.parent.mkdir(parents=True)
+            data.write_text('/data/data/com.termux/files/usr\n')
+            deb = root / f'batch-{index}-{version}.deb'
+            subprocess.run(['dpkg-deb', '--build', str(dependency), str(deb)], check=True)
+            archives.append(str(deb))
+        subprocess.run([str(prefix / 'bin/apt-get'), '-y', 'install', *archives],
             env=env, check=True)
+        for index in range(6):
+            assert (prefix / f'bin/batch-{index}').read_text() == str(prefix) + '\n'
         assert (prefix / 'bin/apt-get').read_bytes() == wrapper.read_bytes()
         assert (prefix / 'lib/libapt-pkg.so').read_text() == 'protected private APT library'
         assert (prefix / 'bin/zhiyu-test-data').read_text() == str(prefix) + '\n'
+    arguments = (root / 'native-arguments').read_text()
+    assert '--recursive\n' in arguments, 'APT regression did not exercise directory installation'
+    assert 'zhiyu-dpkg-' in arguments, 'recursive input directory bypassed translation'
     assert not list(root.glob('zhiyu-dpkg-*'))
-    print('PASS: real APT fresh install and upgrade, legacy config override, protected APT during postinst')
+    print('PASS: real APT seven-package recursive install and upgrade, protected APT during postinst')

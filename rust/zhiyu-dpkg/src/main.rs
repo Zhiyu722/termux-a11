@@ -74,8 +74,35 @@ fn run() -> io::Result<i32> {
     let temp_root = &transaction.0;
     let mut rewritten_args = Vec::with_capacity(input_args.len());
     let mut package_index = 0usize;
+    let recursive = input_args.iter().any(|arg| arg == "--recursive" || arg == "-R");
+    let mut option_value = false;
+    let mut options_ended = false;
 
-    for arg in &input_args {
+    for (index, arg) in input_args.iter().enumerate() {
+        if option_value {
+            rewritten_args.push(arg.clone());
+            option_value = false;
+            continue;
+        }
+        if !options_ended && arg == "--" {
+            options_ended = true;
+            rewritten_args.push(arg.clone());
+            continue;
+        }
+        if !options_ended && arg.to_string_lossy().starts_with('-') {
+            option_value = option_takes_value(arg);
+        } else if recursive && Path::new(arg).is_dir() {
+            // APT batches installations as --unpack --recursive DIRECTORY.
+            // Those arguments have no .deb suffix: the native dpkg must never
+            // receive the original directory containing untranslated archives.
+            // Keep a directory argument to preserve ordering and avoid ARG_MAX.
+            let output = temp_root.join(format!("recursive-{index}"));
+            rewrite_recursive_directory(&dpkg_deb, Path::new(arg), &output,
+                temp_root, &new_root, &prefix, &mut package_index, &mut Vec::new())?;
+            rewritten_args.push(output.into_os_string());
+            continue;
+        }
+
         let package_path = match package_argument(arg) {
             Some(path) => path,
             None => {
@@ -113,6 +140,51 @@ fn unique_temp_root() -> io::Result<PathBuf> {
     let path = root.join(format!("zhiyu-dpkg-{}-{}", std::process::id(), stamp));
     fs::create_dir(&path)?;
     Ok(path)
+}
+
+fn option_takes_value(arg: &OsString) -> bool {
+    matches!(arg.to_str(), Some("--pre-invoke" | "--post-invoke" | "--path-exclude"
+        | "--path-include" | "--verify-format" | "--status-logger" | "--status-fd"
+        | "--log" | "--root" | "--abort-after" | "--admindir" | "--instdir"
+        | "--ignore-depends" | "--debug" | "-D"))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rewrite_recursive_directory(
+    dpkg_deb: &Path, input: &Path, output: &Path, temp_root: &Path,
+    new_root: &str, prefix: &Path, package_index: &mut usize,
+    ancestors: &mut Vec<PathBuf>,
+) -> io::Result<()> {
+    let canonical = fs::canonicalize(input)?;
+    if ancestors.contains(&canonical) || ancestors.len() >= 128 {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput,
+            format!("recursive package directory contains a loop or is too deep: {}", input.display())));
+    }
+    ancestors.push(canonical);
+    fs::create_dir(output)?;
+    let mut entries = fs::read_dir(input)?.collect::<io::Result<Vec<_>>>()?;
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let destination = output.join(entry.file_name());
+        let metadata = fs::metadata(&path)?;
+        if metadata.is_dir() {
+            rewrite_recursive_directory(dpkg_deb, &path, &destination,
+                temp_root, new_root, prefix, package_index, ancestors)?;
+        } else if metadata.is_file() && path.extension().map(|ext| ext == "deb").unwrap_or(false) {
+            let archive = if package_contains_old_root(dpkg_deb, &path, prefix)? {
+                let rewritten = temp_root.join(format!("rewritten-{}.deb", *package_index));
+                *package_index += 1;
+                rewrite_package(dpkg_deb, &path, &rewritten, temp_root, new_root, prefix)?;
+                rewritten
+            } else {
+                fs::canonicalize(&path)?
+            };
+            symlink(fs::canonicalize(archive)?, destination)?;
+        }
+    }
+    ancestors.pop();
+    Ok(())
 }
 
 fn package_argument(arg: &OsString) -> Option<OsString> {
@@ -512,6 +584,40 @@ fn invoke_dpkg(program: &Path, args: &[OsString], prefix: &Path) -> io::Result<E
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recursive_staging_preserves_nested_archives_and_symlink_names() {
+        let root = unique_temp_root().unwrap();
+        let input = root.join("apt-dpkg-install-input");
+        fs::create_dir_all(input.join("nested")).unwrap();
+        let original = root.join("source.deb");
+        fs::write(&original, b"archive").unwrap();
+        symlink(&original, input.join("000-first.deb")).unwrap();
+        symlink(&original, input.join("nested/001 second.deb")).unwrap();
+        fs::write(input.join("ignored.txt"), b"ignore").unwrap();
+        let inspector = root.join("inspector");
+        fs::write(&inspector, b"#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&inspector, fs::Permissions::from_mode(0o700)).unwrap();
+        let output = root.join("staged");
+        rewrite_recursive_directory(&inspector, &input, &output, &root,
+            DEFAULT_NEW_ROOT, &root, &mut 0, &mut Vec::new()).unwrap();
+        assert_eq!(fs::read_link(output.join("000-first.deb")).unwrap(), original);
+        assert_eq!(fs::read(output.join("nested/001 second.deb")).unwrap(), b"archive");
+        assert!(!output.join("ignored.txt").exists());
+        symlink(&input, input.join("loop")).unwrap();
+        assert!(rewrite_recursive_directory(&inspector, &input, &root.join("loop-stage"),
+            &root, DEFAULT_NEW_ROOT, &root, &mut 0, &mut Vec::new()).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn recursive_scanner_preserves_separate_option_values() {
+        for name in ["--admindir", "--root", "--instdir", "--log", "--status-fd"] {
+            assert!(option_takes_value(&OsString::from(name)));
+        }
+        assert!(!option_takes_value(&OsString::from("--unpack")));
+        assert!(!option_takes_value(&OsString::from("--admindir=/tmp/admin")));
+    }
 
     #[test]
     fn detects_an_old_root_directory_without_a_trailing_slash() {

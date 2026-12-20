@@ -8,7 +8,8 @@ import shutil
 import subprocess
 import tempfile
 
-wrapper = Path('rust/zhiyu-dpkg/target/debug/zhiyu-dpkg').resolve()
+wrapper = Path(os.environ.get('ZHIYU_TEST_WRAPPER',
+    'rust/zhiyu-dpkg/target/debug/zhiyu-dpkg')).resolve()
 dpkg = shutil.which('dpkg')
 dpkg_deb = shutil.which('dpkg-deb')
 assert dpkg and dpkg_deb
@@ -30,7 +31,7 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-upgrade-') as temporary:
     (admin / 'updates').mkdir(parents=True)
     (admin / 'status').touch()
     native = tools / 'dpkg'
-    native.write_text('#!/bin/sh\nexec ' + shlex.quote(dpkg) +
+    native.write_text('#!/bin/sh\nexec ' + ' '.join(map(shlex.quote, [shutil.which('python3'), str(Path('scripts/guard-test-dpkg.py').resolve()), dpkg, dpkg_deb])) +
         ' --force-not-root --force-bad-path --log=' + shlex.quote(str(root / 'dpkg.log')) +
         ' --admindir=' + shlex.quote(str(admin)) + ' "$@"\n')
     native.chmod(0o700)
@@ -80,8 +81,26 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-upgrade-') as temporary:
         assert digest + '  ' + str(prefix / 'bin/config').lstrip('/') in checksums
     subprocess.run([str(wrapper), '--configure', '-a'], env=environment, check=True)
     subprocess.run([str(prefix / 'bin/dpkg'), '--configure', '-a'], env=environment, check=True)
+    # Reproduce APT's numbered symlinks, including nested directories and names
+    # containing spaces. Both recursive spellings must pass translated inputs.
+    recursive = root / 'apt-dpkg-install-regression'
+    (recursive / 'nested directory').mkdir(parents=True)
+    (recursive / '000-first.deb').symlink_to(archive)
+    (recursive / 'nested directory/001 second.deb').symlink_to(extra_archive)
+    (recursive / 'ignore.txt').write_text('not a package')
+    for option in ('--recursive', '-R'):
+        subprocess.run([str(wrapper), '--admindir', str(admin), '--unpack', option,
+            str(recursive)], env=environment, check=True)
+        subprocess.run([str(wrapper), '--configure', '-a'], env=environment, check=True)
+        assert (prefix / 'bin/config').read_text() == str(prefix / 'etc/dpkg') + '\n'
+        assert (prefix / 'bin/after-dpkg').read_text() == 'second archive 2'
     broken = root / 'broken.deb'
     broken.write_bytes(b'not a Debian archive')
     assert subprocess.run([str(wrapper), '--install', str(broken)], env=environment).returncode != 0
+    recursive_broken = root / 'recursive-broken'
+    recursive_broken.mkdir()
+    (recursive_broken / '000-invalid.deb').write_bytes(b'not a Debian archive')
+    assert subprocess.run([str(wrapper), '--unpack', '-R', str(recursive_broken)],
+        env=environment).returncode != 0
     assert not list(root.glob('zhiyu-dpkg-*')), 'wrapper leaked transaction directories'
     print('PASS: fresh install, repeated upgrade, native tool restoration, paths and configure')
