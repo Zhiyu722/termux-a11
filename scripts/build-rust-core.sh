@@ -23,6 +23,6 @@ install -Dm755 rust/zhiyu-dpkg/target/aarch64-linux-android/release/zhiyu-dpkg a
 # This executes inside a Linux guest before its first dynamic executable. It
 # must be static: a dynamically linked sanitizer could itself load host libs.
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
-export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C link-arg=-z -C link-arg=max-page-size=16384"
+export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C relocation-model=static -C link-arg=-z -C link-arg=max-page-size=16384"
 cargo build --locked --manifest-path rust/zhiyu-guest-enter/Cargo.toml --release --target aarch64-unknown-linux-musl
 install -Dm755 rust/zhiyu-guest-enter/target/aarch64-unknown-linux-musl/release/zhiyu-guest-enter app/src/main/assets/zhiyu-guest-enter

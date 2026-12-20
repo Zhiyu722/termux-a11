@@ -15,6 +15,9 @@ helper = Path('rust/zhiyu-guest-enter/target/x86_64-unknown-linux-musl/release/z
 real_proot = shutil.which('proot')
 assert real_proot, 'Install the CI proot regression tool'
 headers = subprocess.check_output(['readelf', '-lW', str(helper)], text=True)
+print(subprocess.check_output(['readelf', '-h', str(helper)], text=True))
+self_test = subprocess.run([str(helper), '--', '/bin/bash', '--noprofile', '--norc', '-c', 'exit 37'], env={'PATH': '/bin:/usr/bin'})
+assert self_test.returncode == 37, ('static entry failed outside PRoot', self_test.returncode)
 assert 'INTERP' not in headers, 'Guest entry must have no dynamic interpreter'
 with tempfile.TemporaryDirectory(prefix='zhiyu-real-proot-') as temporary:
     base = Path(temporary)
@@ -65,6 +68,9 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-real-proot-') as temporary:
     for _ in range(3):
         result = run(['/bin/bash', '--noprofile', '--norc', '-c',
             'printf "guest:%s|%s|%s\\n" "${LD_LIBRARY_PATH-unset}" "${LD_PRELOAD-unset}" "$HOME"; exit 37'])
+        if result.returncode != 37:
+            diagnostic = subprocess.run([str(prefix / 'bin/proot'), '-v', '9', *proot_args, '/bin/bash', '--noprofile', '--norc', '-c', 'exit 37'], cwd=rootfs, env=guest_env, text=True, capture_output=True)
+            print('PRoot diagnostic:', diagnostic.returncode, diagnostic.stdout, diagnostic.stderr[-24000:], flush=True)
         assert result.returncode == 37 and result.stdout == 'guest:unset|unset|/root\n', (result.returncode, result.stdout, result.stderr)
     result = run(['/bin/bash', '--noprofile', '--norc', '-c',
         'printf "%s|%s|%s" "${TMPDIR-unset}" "${TERMUX__PREFIX-unset}" "${TERMUX_APP__DATA_DIR-unset}"'])
