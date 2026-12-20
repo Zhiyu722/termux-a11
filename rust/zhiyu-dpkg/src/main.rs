@@ -2,6 +2,7 @@
 #[path = "../../runtime_environment.rs"]
 mod runtime_environment;
 mod compatibility;
+mod proot;
 use std::os::unix::process::CommandExt;
 use std::env;
 use std::ffi::OsString;
@@ -85,16 +86,31 @@ fn run() -> io::Result<i32> {
             let backend = prefix.join("bin/.zhiyu-proot-native");
             let mut command = Command::new(&backend);
             command.arg0(env::args_os().next().unwrap_or_else(|| "proot".into()));
-            command.args(env::args_os().skip(1));
-            set_library_environment(&mut command, &prefix);
-            // Do not force HOME/PREFIX into the guest environment assembled by proot-distro.
-            // PRoot itself only needs these host-side overrides and the linker search path.
-            for key in ["HOME", "PREFIX", "TERMUX__HOME", "TERMUX__PREFIX"] {
-                match env::var_os(key) {
-                    Some(value) => { command.env(key, value); }
-                    None => { command.env_remove(key); }
+            let args: Vec<OsString> = env::args_os().skip(1).collect();
+            let helper = prefix.join("libexec/zhiyu-guest-enter");
+            const HOST_OVERRIDES: [&str; 5] = ["LD_LIBRARY_PATH", "LD_PRELOAD", "PROOT_TMP_DIR", "PROOT_LOADER", "PROOT_LOADER_32"];
+            let original: Vec<_> = HOST_OVERRIDES.iter().filter_map(|key|
+                env::var_os(key).map(|value| (OsString::from(key), value))).collect();
+            let guest_args = proot::arguments(&args, &helper, &original);
+            if let Some(args) = guest_args {
+                if !helper.is_file() {
+                    return Err(io::Error::new(io::ErrorKind::NotFound,
+                        "static guest entry missing; reopen the updated app to restore its runtime"));
                 }
+                command.args(args);
+            } else { command.args(args); }
+            // PRoot is a host process. Only its loader/tmp overrides belong here;
+            // adding the full app environment would leak TMPDIR/TERMUX_* into guests.
+            let mut host = env::vars_os().filter_map(|(key, value)|
+                Some((key.into_string().ok()?, value.into_string().ok()?)))
+                .collect::<std::collections::BTreeMap<_, _>>();
+            host.insert("PREFIX".into(), prefix.to_string_lossy().into_owned());
+            let host = runtime_environment::normalize(host);
+            for key in ["PROOT_TMP_DIR", "PROOT_LOADER", "PROOT_LOADER_32"] {
+                if let Some(value) = host.get(key) { command.env(key, value); }
             }
+            command.env("LD_LIBRARY_PATH", prefix.join("lib"));
+            command.env_remove("LD_PRELOAD");
             return Err(command.exec());
         }
         if is_apt_entry(name) {

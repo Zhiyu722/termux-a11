@@ -1,0 +1,63 @@
+//! Static Linux entry: remove the host linker's overrides before the FIRST guest exec.
+//! Must be linked with musl/crt-static: a dynamically linked cleaner can fail before main.
+use std::{env, ffi::{OsStr, OsString}, io, os::unix::process::CommandExt, process::Command};
+
+const HOST_OVERRIDES: &[&str] = &["LD_LIBRARY_PATH", "LD_PRELOAD", "PROOT_TMP_DIR", "PROOT_LOADER", "PROOT_LOADER_32"];
+fn command(args: impl IntoIterator<Item = OsString>) -> io::Result<Command> {
+    let mut args = args.into_iter();
+    let mut restored = Vec::new();
+    loop {
+        match args.next().as_deref() {
+            Some(value) if value == OsStr::new("--restore") => {
+                let key = args.next().ok_or_else(invalid)?;
+                if !HOST_OVERRIDES.iter().any(|name| key == OsStr::new(name)) { return Err(invalid()); }
+                restored.push((key, args.next().ok_or_else(invalid)?));
+            }
+            Some(value) if value == OsStr::new("--") => break,
+            _ => return Err(invalid()),
+        }
+    }
+    let executable = args.next().ok_or_else(invalid)?;
+    let mut command = Command::new(executable);
+    command.args(args);
+    for key in HOST_OVERRIDES { command.env_remove(key); }
+    command.envs(restored);
+    Ok(command)
+}
+fn invalid() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, "expected [--restore NAME VALUE]... -- PROGRAM [ARGS...]")
+}
+fn main() {
+    let error = match command(env::args_os().skip(1)) {
+        Ok(mut command) => command.exec(),
+        Err(error) => error,
+    };
+    eprintln!("zhiyu-guest-enter: {error}");
+    std::process::exit(if error.kind() == io::ErrorKind::NotFound { 127 } else { 126 });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn args(values: &[&str]) -> Vec<OsString> { values.iter().map(OsString::from).collect() }
+    #[test]
+    fn clean_first_guest_exec_and_keep_arguments() {
+        let cmd = command(args(&["--", "/bin/bash", "-c", "printf '%s' 'with spaces'"])).unwrap();
+        assert_eq!(cmd.get_program(), "/bin/bash");
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), args(&["-c", "printf '%s' 'with spaces'"]));
+        assert!(cmd.get_envs().any(|(k,v)| k == "LD_LIBRARY_PATH" && v.is_none()));
+        assert!(cmd.get_envs().any(|(k,v)| k == "LD_PRELOAD" && v.is_none()));
+    }
+    #[test]
+    fn preserve_explicit_guest_overrides_even_empty_or_option_like() {
+        let cmd = command(args(&["--restore", "LD_LIBRARY_PATH", "--guest path", "--restore", "LD_PRELOAD", "", "--", "guest-program"])).unwrap();
+        assert!(cmd.get_envs().any(|(k,v)| k == "LD_LIBRARY_PATH" && v == Some(OsStr::new("--guest path"))));
+        assert!(cmd.get_envs().any(|(k,v)| k == "LD_PRELOAD" && v == Some(OsStr::new(""))));
+    }
+    #[test]
+    fn reject_incomplete_launches() {
+        for a in [&[][..], &["--"][..], &["--restore"][..], &["--restore", "PATH", "/wrong"][..], &["unexpected"][..]] {
+            assert!(command(args(a)).is_err());
+        }
+    }
+}

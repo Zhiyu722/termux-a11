@@ -28,6 +28,13 @@ for apk in sys.argv[1:]:
                 raise SystemExit(f'APK APT runtime still uses the original prefix: {entry}')
         if not package.read('assets/zhiyu-dpkg').startswith(b'\x7fELF'):
             raise SystemExit('APK must include the Rust package-manager entry')
+        guest = Path(tmp) / 'zhiyu-guest-enter'
+        guest.write_bytes(package.read('assets/zhiyu-guest-enter'))
+        guest_header = subprocess.check_output(['readelf', '-h', guest], text=True)
+        guest_programs = subprocess.check_output(['readelf', '-lW', guest], text=True)
+        guest_dynamic = subprocess.check_output(['readelf', '-dW', guest], text=True)
+        if 'AArch64' not in guest_header or 'INTERP' in guest_programs or '(NEEDED)' in guest_dynamic:
+            raise SystemExit('Guest environment entry must be a static ARM64 Linux executable')
         lib = Path(tmp) / 'libtermux.so'
         lib.write_bytes(package.read('lib/arm64-v8a/libtermux.so'))
         hdr = subprocess.check_output(['readelf', '-h', lib], text=True)

@@ -49,3 +49,6 @@ app/src/main/assets/zhiyu-private-tools/
 __pycache__/
 *.pyc
 app/src/main/assets/zhiyu-private-runtime/
+
+/rust/zhiyu-guest-enter/target/
+app/src/main/assets/zhiyu-guest-enter

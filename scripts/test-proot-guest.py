@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Real PRoot + Linux Bash regression: host libraries must not reach the guest.
+
+A deliberately incompatible libtinfo.so.6 reproduces the user's libc.so error.
+All files and package installation targets are isolated under TemporaryDirectory.
+"""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+wrapper = Path('rust/zhiyu-dpkg/target/debug/zhiyu-dpkg').resolve()
+helper = Path('rust/zhiyu-guest-enter/target/x86_64-unknown-linux-musl/release/zhiyu-guest-enter').resolve()
+real_proot = shutil.which('proot')
+assert real_proot, 'Install the CI proot regression tool'
+headers = subprocess.check_output(['readelf', '-lW', str(helper)], text=True)
+assert 'INTERP' not in headers, 'Guest entry must have no dynamic interpreter'
+with tempfile.TemporaryDirectory(prefix='zhiyu-real-proot-') as temporary:
+    base = Path(temporary)
+    prefix = base / 'com.zhiyu.termux/files/usr'
+    for directory in ['bin', 'lib', 'libexec', 'tmp']:
+        (prefix / directory).mkdir(parents=True)
+    shutil.copy2(wrapper, prefix / 'libexec/zhiyu-dpkg')
+    shutil.copy2(helper, prefix / 'libexec/zhiyu-guest-enter')
+    # Host PRoot bundles its own loader; Android builds require the external
+    # loader overrides. Adapt ONLY these two paths, retaining the poisoned LD.
+    adapter = base / 'host-proot.c'
+    adapter.write_text('#include <stdlib.h>\n#include <unistd.h>\nint main(int n, char **v) { (void)n; unsetenv("PROOT_LOADER"); unsetenv("PROOT_LOADER_32"); execv(' + repr(real_proot).replace("'", '"') + ', v); return 126; }\n')
+    subprocess.run(['cc', '-Wall', '-Werror', str(adapter), '-o', str(prefix / 'bin/proot')], check=True)
+    rootfs = base / 'guest'
+    (rootfs / 'root').mkdir(parents=True)
+    (rootfs / 'tmp').mkdir()
+    def copy_file(path):
+        source = Path(path)
+        target = rootfs / source.relative_to('/')
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+    for executable in ['/bin/bash', '/usr/bin/env']:
+        copy_file(executable)
+        output = subprocess.check_output(['ldd', executable], text=True)
+        for token in output.split():
+            if token.startswith('/'):
+                copy_file(token)
+    (rootfs / 'script').write_text('#!/bin/bash\nprintf "script:%s\\n" "$1"\n')
+    (rootfs / 'script').chmod(0o755)
+    stub = base / 'stub.c'
+    stub.write_text('int zhiyu_bionic(void) { return 0; }\n')
+    subprocess.run(['cc', '-shared', '-fPIC', '-nostdlib', '-Wl,-soname,libc.so', str(stub), '-o', str(base / 'libstub.so')], check=True)
+    poison = base / 'poison.c'
+    poison.write_text('extern int zhiyu_bionic(void); int poison(void) { return zhiyu_bionic(); }\n')
+    subprocess.run(['cc', '-shared', '-fPIC', '-nostdlib', str(poison), '-L' + str(base), '-lstub', '-Wl,-soname,libtinfo.so.6', '-o', str(prefix / 'lib/libtinfo.so.6')], check=True)
+    # No libc.so is copied into the search path, exactly like a Bionic dependency
+    # reaching a glibc guest. Keep the isolated guest root free of Android libs.
+    guest_env = {'PATH': '/bin:/usr/bin', 'HOME': '/root', 'TERMUX_PREFIX': str(prefix), 'PROOT_TMP_DIR': str(prefix / 'tmp')}
+    proot_args = ['--rootfs=.', '--cwd=/root']
+    baseline = subprocess.run([real_proot, *proot_args, '/bin/bash', '--noprofile', '--norc', '-c', 'exit 0'],
+        cwd=rootfs, env=dict(guest_env, LD_LIBRARY_PATH=str(prefix / 'lib')), text=True, capture_output=True)
+    assert baseline.returncode != 0 and 'libc.so' in baseline.stderr, (baseline.returncode, baseline.stderr)
+    print('Reproduced original error:', baseline.stderr.strip())
+    subprocess.run([str(wrapper), '--zhiyu-repair-runtime'], env=guest_env, check=True)
+    def run(command, environment=None):
+        return subprocess.run([str(prefix / 'bin/proot'), *proot_args, *command], cwd=rootfs,
+            env=environment or guest_env, text=True, capture_output=True)
+    for _ in range(3):
+        result = run(['/bin/bash', '--noprofile', '--norc', '-c',
+            'printf "guest:%s|%s|%s\\n" "${LD_LIBRARY_PATH-unset}" "${LD_PRELOAD-unset}" "$HOME"; exit 37'])
+        assert result.returncode == 37 and result.stdout == 'guest:unset|unset|/root\n', (result.returncode, result.stdout, result.stderr)
+    result = run(['/bin/bash', '--noprofile', '--norc', '-c',
+        'printf "%s|%s|%s" "${TMPDIR-unset}" "${TERMUX__PREFIX-unset}" "${TERMUX_APP__DATA_DIR-unset}"'])
+    assert result.returncode == 0 and result.stdout == 'unset|unset|unset', (result.stdout, result.stderr)
+    result = run(['/bin/bash', '--noprofile', '--norc', '-c',
+        'printf "<%s>" "${LD_LIBRARY_PATH-unset}"'], dict(guest_env, LD_LIBRARY_PATH='', LD_PRELOAD=''))
+    assert result.returncode == 0 and result.stdout == '<>', (result.stdout, result.stderr)
+    result = run(['/script', 'space and $literal'])
+    assert result.returncode == 0 and result.stdout == 'script:space and $literal\n', (result.stdout, result.stderr)
+    result = run(['bash', '--noprofile', '--norc', '-c', 'printf "%s" "$LD_LIBRARY_PATH"'], dict(guest_env, LD_LIBRARY_PATH='/guest/custom path'))
+    assert result.returncode == 0 and result.stdout == '/guest/custom path', (result.stdout, result.stderr)
+    result = run(['/bin/bash', '--noprofile', '--norc', '-c', 'kill -TERM $$'])
+    assert result.returncode in (-15, 143), (result.returncode, result.stderr)
+    result = run(['/missing-command'])
+    assert result.returncode == 127, (result.returncode, result.stderr)
+    # Restoration after another app update must preserve the original native PRoot.
+    native = (prefix / 'bin/.zhiyu-proot-native').read_bytes()
+    subprocess.run([str(wrapper), '--zhiyu-repair-runtime'], env=guest_env, check=True)
+    assert (prefix / 'bin/.zhiyu-proot-native').read_bytes() == native
+    (prefix / 'libexec/zhiyu-guest-enter').unlink()
+    result = run(['/bin/bash'])
+    assert result.returncode == 2 and 'static guest entry missing' in result.stderr, result.stderr
+    print('PASS: real PRoot Linux Bash, clean first exec, repeat login, script interpreter, PATH, explicit guest LD, exit status, signal and update')

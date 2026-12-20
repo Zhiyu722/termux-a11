@@ -96,6 +96,8 @@ final class TermuxInstaller {
         String wrapperAsset = assetExists(context, "zhiyu-dpkg")
             ? "zhiyu-dpkg" : "zhiyu-dpkg-wrapper.sh";
         copyAssetAtomically(context, wrapperAsset, wrapper, 0700);
+        if (wrapperAsset.equals("zhiyu-dpkg"))
+            copyAssetAtomically(context, "zhiyu-guest-enter", new File(libexec, "zhiyu-guest-enter"), 0700);
         copyAssetAtomically(context, "zhiyu-apt-private-prefix.conf", config, 0600);
         File privateTools = new File(libexec, "zhiyu-private-tools");
         if (!privateTools.isDirectory() && !privateTools.mkdirs())

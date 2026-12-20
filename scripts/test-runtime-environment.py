@@ -18,6 +18,7 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-runtime-') as temporary:
     (prefix / 'libexec').mkdir(parents=True)
     (prefix / 'bin').mkdir()
     (prefix / 'tmp').mkdir()
+    shutil.copyfile(wrapper, prefix / 'libexec/zhiyu-guest-enter')
     shutil.copyfile(wrapper, prefix / 'libexec/zhiyu-dpkg')
     (prefix / 'libexec/zhiyu-dpkg').chmod(0o755)
     source = root / 'probe.c'
@@ -50,7 +51,8 @@ int main(int argc, char **argv) {
     for key, suffix in [('PROOT_TMP_DIR', '/tmp'), ('PROOT_LOADER', '/libexec/proot/loader'), ('PROOT_LOADER_32', '/libexec/proot/loader32')]:
         assert f'{key}={prefix}{suffix}\n' in output, output
     assert 'HOME=<unset>\n' in output and 'PREFIX=<unset>\n' in output, output
-    assert 'ARG1=argument with spaces\n' in output, output
+    assert '=argument with spaces\n' in output, output
+    assert '/.zhiyu-proot-enter' in output, output
     exported = subprocess.check_output([str(wrapper), '--zhiyu-print-environment'], env=dict(env, PREFIX=str(prefix))).decode()
     assert f"export TERMUX__PREFIX='{prefix}'" in exported
     # Shell quoting is validated by actually sourcing the output, including metacharacters.

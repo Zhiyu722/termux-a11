@@ -68,12 +68,36 @@ Do not set a repository package name to Zhiyu while still serving official
 packages, disable signature validation, or create `/data/data/com.termux` links
 outside this app's sandbox.
 
+## Host and Linux guest environment boundary
+
+PRoot itself is an Android process and needs the private prefix library path.
+Its first Linux guest executable must not inherit the overrides added only to
+start that Android process. The Rust wrapper binds a statically linked musl Rust
+entry at `/.zhiyu-proot-enter`. This entry restores the caller's original
+LD_LIBRARY_PATH, LD_PRELOAD and PRoot loader/temp variables (including unset and
+empty values), then directly execs the original command. It has no ELF dynamic
+interpreter and runs before Bash, env or their shared libraries are loaded.
+Only PRoot's host overrides are added by the wrapper; it does not populate a
+clean distro environment with the app's TMPDIR or TERMUX metadata.
+
+This boundary preserves explicitly supplied guest library settings. It does not
+repair an already incorrect library path deliberately supplied by the caller,
+or guarantee execution of every foreign-architecture image through QEMU.
+A missing static entry stops launch with an actionable error instead of silently
+passing the host library environment into the guest.
+
 ## Regression coverage
 
 CI tests the shared environment policy and shell quoting, clean PRoot dispatch
 without HOME/PREFIX, repeat/interrupted migration, actual dpkg archive installs
 and upgrades including PRoot entry/backend ownership, APT's seven-package
-recursive transactions and self-upgrades, and all packaged JNI exports. The
-native PRoot probe validates environment/argv/status preservation; it is not an
-Android ptrace or complete distro-login test. Verify actual container login on
-the target device after installing the APK.
+recursive transactions and self-upgrades, and all packaged JNI exports.
+A real Linux PRoot test creates an isolated rootfs with Bash and glibc and
+reproduces the original missing libc.so error using a deliberately incompatible
+host libtinfo. The same test then requires successful Bash and shebang script
+execution through the Rust boundary, exact argument and exit-code preservation,
+PATH lookup, original empty/custom library variables, no injected app metadata,
+repeated login and migration, and a clear failure for a missing entry asset.
+The APK checker verifies the ARM64 entry has no INTERP or NEEDED records.
+These host regressions do not replace Android ptrace and target-device distro
+login validation; verify actual container login after installing the APK.
