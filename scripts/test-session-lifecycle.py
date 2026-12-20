@@ -93,7 +93,7 @@ def run_lifecycle(program, arguments, environment, cwd, label):
         else: raise AssertionError((label, 'job did not stop', bytes(output)))
         assert not exited.is_set(), (label, 'outer shell exited on stopped job', result)
         output.clear()
-        send('fg\n')
+        send('jobs -l; fg\n')
         read_until(b'JOB_RESUMED')
         # 147 can also be a REAL exit code. It must not become an eternal wait.
         send('exit 147\n')
