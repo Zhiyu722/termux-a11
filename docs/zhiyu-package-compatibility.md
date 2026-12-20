@@ -1,0 +1,79 @@
+# Renamed-prefix package compatibility
+
+The app runs under `com.zhiyu.termux`. The official Termux repository is built
+for `com.termux`. Changing a repository identity variable or mirror does not
+recompile its binaries. A complete guarantee for every package requires a
+repository and dependency set built from source for the new prefix.
+
+## Shared runtime policy
+
+`rust/runtime_environment.rs` is the single environment implementation used by
+Android's session/background-command environment bridge, package-manager child
+processes, and the login-profile exporter. It provides the legacy HOME/PREFIX
+and modern TERMUX__HOME/TERMUX__PREFIX aliases, actual app identity/directories,
+a private library search path, and host PRoot temporary/loader overrides.
+Android supplies its actual cache directory to avoid assuming `/data/data` is
+always the spelling used by the framework. Existing PID/version metadata is
+retained. Failsafe shells skip this policy.
+
+No TERMUX__ROOTFS value is invented: the inspected proot-distro constants use
+TERMUX__PREFIX and TERMUX__HOME. This app does not have a virtual Android rootfs.
+
+PRoot needs an executable entry as well as session variables: proot-distro
+constructs a clean process environment and drops host overrides. During archive
+translation the original ELF is saved beside `bin/proot` as
+`bin/.zhiyu-proot-native`, and `bin/proot` becomes the Rust entry. Its final exec
+sets PROOT_TMP_DIR, PROOT_LOADER and PROOT_LOADER_32 without replacing the guest
+HOME/PREFIX or spawning an extra long-lived process. Both files and the migration
+marker are part of the rewritten archive, so dpkg tracks their lifecycle.
+App upgrades also migrate an already installed PRoot; later package upgrades
+repeat the same transformation. A marker allows app upgrades to update the entry
+without backing up a wrapper as the native program. Interrupted migrations recover
+when the saved original or completed entry can be verified byte for byte.
+
+A generic clean-environment launcher is available for diagnostics:
+
+```sh
+"$PREFIX/libexec/zhiyu-dpkg" --zhiyu-run command arguments
+```
+
+It restores the host runtime environment and execs the command. It does not
+translate arbitrary filesystem syscalls or repair every compiled configuration
+path. It must not be placed around guest ELF interpreters or every installed
+binary: moving Python/Perl or changing `$ORIGIN` can create new failures.
+
+## Audit and source rebuild boundary
+
+```sh
+"$PREFIX/libexec/zhiyu-dpkg" --zhiyu-audit-prefix
+```
+
+The read-only Rust scan covers bin/lib/libexec/etc/share, streams large files,
+checks symlink targets without following directory links, and prints remaining
+upstream `/data/data/com.termux/files` references. It excludes byte-identical
+copies of the scanner itself. It deliberately avoids home, tmp, downloaded
+archives and containers under var/lib. Exit 1 means findings; exit 2 means the
+scan failed and must not be treated as clean. A string match is a rebuild
+candidate rather than proof that a runtime code path uses it.
+
+The bootstrap and protected APT/dpkg runtimes are already built from source for
+the private prefix and checked for old-prefix bytes before inclusion in the APK.
+`scripts/prepare-termux-packages-for-zhiyu.py` changes source/patch literals before
+compilation. The archive wrapper relocates archive paths, symlinks and small UTF-8
+scripts; it intentionally does not resize strings in ELF files. Library-path
+injection covers library lookup, not compiled configuration files, raw syscalls,
+application-specific data paths or Python bytecode. Such packages and their
+matching dependencies need a source build and a coherent custom repository.
+Do not set a repository package name to Zhiyu while still serving official
+packages, disable signature validation, or create `/data/data/com.termux` links
+outside this app's sandbox.
+
+## Regression coverage
+
+CI tests the shared environment policy and shell quoting, clean PRoot dispatch
+without HOME/PREFIX, repeat/interrupted migration, actual dpkg archive installs
+and upgrades including PRoot entry/backend ownership, APT's seven-package
+recursive transactions and self-upgrades, and all packaged JNI exports. The
+native PRoot probe validates environment/argv/status preservation; it is not an
+Android ptrace or complete distro-login test. Verify actual container login on
+the target device after installing the APK.

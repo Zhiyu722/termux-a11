@@ -1,4 +1,8 @@
 //! dpkg compatibility wrapper for the renamed Termux application.
+#[path = "../../runtime_environment.rs"]
+mod runtime_environment;
+mod compatibility;
+use std::os::unix::process::CommandExt;
 use std::env;
 use std::ffi::OsString;
 use std::fs::{self, File};
@@ -32,11 +36,67 @@ impl Drop for TransactionDirectory {
 }
 
 fn run() -> io::Result<i32> {
+    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--zhiyu-print-environment")) {
+        let entries = env::vars_os().filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?))).collect();
+        print!("{}", runtime_environment::shell_exports(&runtime_environment::normalize(entries)));
+        return Ok(0);
+    }
     let prefix = env::var_os("TERMUX_PREFIX")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/data/data/com.zhiyu.termux/files/usr"));
+    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--zhiyu-audit-prefix")) {
+        // Limit the inventory to package runtime directories: never walk home, tmp or distro rootfses.
+        let mut count = 0;
+        let own = fs::read(prefix.join("libexec/zhiyu-dpkg")).ok();
+        for name in ["bin", "lib", "libexec", "etc", "share"] {
+            let directory = prefix.join(name);
+            if !directory.is_dir() { continue; }
+            for (path, kind) in compatibility::audit(&directory)? {
+                // The wrapper necessarily contains the pattern searched by this scanner.
+                // Exclude only byte-identical copies, not arbitrary binaries with familiar names.
+                if let Some(ref own) = own {
+                    let file = directory.join(&path);
+                    if fs::metadata(&file)?.len() == own.len() as u64 && fs::read(&file)? == *own { continue; }
+                }
+                println!("{kind}\t{name}/{path}");
+                count += 1;
+            }
+        }
+        eprintln!("{count} file(s) contain the upstream prefix. A match is a rebuild candidate, not proof of a runtime failure.");
+        return Ok(if count == 0 { 0 } else { 1 });
+    }
+    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--zhiyu-run")) {
+        let mut args = env::args_os().skip(2);
+        let executable = args.next().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "--zhiyu-run requires a command"))?;
+        let mut command = Command::new(executable);
+        command.args(args);
+        set_library_environment(&mut command, &prefix);
+        return Err(command.exec());
+    }
+    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--zhiyu-repair-runtime")) {
+        repair_installed_proot(&prefix)?;
+        return Ok(0);
+    }
     let entry = env::args_os().next().and_then(|p| Path::new(&p).file_name().map(OsString::from));
     if let Some(name) = entry.as_deref().and_then(|n| n.to_str()) {
+        if name == "proot" {
+            // proot-distro deliberately creates a clean child environment. Restore host
+            // loader/tmp paths at this final exec boundary, independently of login profiles.
+            let backend = prefix.join("bin/.zhiyu-proot-native");
+            let mut command = Command::new(&backend);
+            command.arg0(env::args_os().next().unwrap_or_else(|| "proot".into()));
+            command.args(env::args_os().skip(1));
+            set_library_environment(&mut command, &prefix);
+            // Do not force HOME/PREFIX into the guest environment assembled by proot-distro.
+            // PRoot itself only needs these host-side overrides and the linker search path.
+            for key in ["HOME", "PREFIX", "TERMUX__HOME", "TERMUX__PREFIX"] {
+                match env::var_os(key) {
+                    Some(value) => { command.env(key, value); }
+                    None => { command.env_remove(key); }
+                }
+            }
+            return Err(command.exec());
+        }
         if is_apt_entry(name) {
             restore_private_runtime(&prefix)?;
             let backend = prefix.join("libexec/zhiyu-private-runtime/bin").join(name);
@@ -265,6 +325,7 @@ fn rewrite_package(
     rewrite_tree(&control, new_root)?;
     protect_package_tools(&data, prefix)?;
     protect_package_runtime(&data, prefix)?;
+    wrap_package_proot(&data, prefix)?;
     // Rewritten paths and protected tools invalidate the upstream checksums.
     // Let dpkg compute checksums from the actual unpacked payload instead.
     let checksums = control.join("md5sums");
@@ -447,6 +508,63 @@ fn rewrite_tree(root: &Path, new_root: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// Keep the ELF beside its original path so $ORIGIN has the same meaning.
+/// Store both paths in the rewritten archive so dpkg tracks/removes them together.
+fn wrap_package_proot(data: &Path, prefix: &Path) -> io::Result<()> {
+    let payload = data.join(prefix.strip_prefix("/").map_err(|e|
+        io::Error::new(io::ErrorKind::InvalidInput, e))?);
+    let proot = payload.join("bin/proot");
+    if !proot.is_file() || fs::symlink_metadata(&proot)?.file_type().is_symlink() { return Ok(()); }
+    let mut magic = [0; 4];
+    if File::open(&proot)?.read_exact(&mut magic).is_err() || magic != *b"\x7fELF" { return Ok(()); }
+    let native = payload.join("bin/.zhiyu-proot-native");
+    if native.exists() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "package collides with private proot backend"));
+    }
+    fs::rename(&proot, &native)?;
+    fs::copy(prefix.join("libexec/zhiyu-dpkg"), &proot)?;
+    fs::set_permissions(proot, fs::Permissions::from_mode(0o755))?;
+    fs::write(payload.join("bin/.zhiyu-proot-wrapper-v1"), b"1\n")?;
+    Ok(())
+}
+
+fn repair_installed_proot(prefix: &Path) -> io::Result<()> {
+    let proot = prefix.join("bin/proot");
+    if !proot.is_file() || fs::symlink_metadata(&proot)?.file_type().is_symlink() { return Ok(()); }
+    let native = prefix.join("bin/.zhiyu-proot-native");
+    let marker = prefix.join("bin/.zhiyu-proot-wrapper-v1");
+    let wrapper = prefix.join("libexec/zhiyu-dpkg");
+    if marker.is_file() {
+        if !native.is_file() {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "PRoot backend missing; reinstall the proot package"));
+        }
+    } else {
+        let mut magic = [0; 4];
+        if File::open(&proot)?.read_exact(&mut magic).is_err() || magic != *b"\x7fELF" { return Ok(()); }
+        // Stage a copy first so interruption never leaves the original entry missing.
+        if native.exists() {
+            // Recover either interruption point: backend saved before entry replacement,
+            // or entry replaced before the completion marker was written.
+            let entry = fs::read(&proot)?;
+            if entry != fs::read(&native)? && entry != fs::read(&wrapper)? {
+                return Err(io::Error::new(io::ErrorKind::AlreadyExists, "private PRoot backend conflicts with the installed entry"));
+            }
+        } else {
+            atomic_copy(&proot, &native, 0o755)?;
+        }
+    }
+    atomic_copy(&wrapper, &proot, 0o755)?;
+    fs::write(marker, b"1\n")?;
+    Ok(())
+}
+
+fn atomic_copy(source: &Path, destination: &Path, mode: u32) -> io::Result<()> {
+    let temporary = destination.with_extension("zhiyu-runtime-new");
+    fs::copy(source, &temporary)?;
+    fs::set_permissions(&temporary, fs::Permissions::from_mode(mode))?;
+    fs::rename(temporary, destination)
+}
+
 fn rewrite_symlink(path: &Path, new_root: &str) -> io::Result<()> {
     let target = fs::read_link(path)?;
     let Some(target_text) = target.to_str() else {
@@ -518,14 +636,16 @@ fn run_checked(program: &Path, args: &[OsString], prefix: &Path) -> io::Result<(
 }
 
 fn set_library_environment(command: &mut Command, prefix: &Path) {
-    let library = prefix.join("lib");
-    let existing = env::var_os("LD_LIBRARY_PATH");
-    let mut value = library.as_os_str().to_owned();
-    if let Some(existing) = existing {
-        value.push(":");
-        value.push(existing);
+    let mut entries: std::collections::BTreeMap<String, String> = env::vars_os()
+        .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?))).collect();
+    entries.insert("PREFIX".into(), prefix.to_string_lossy().into_owned());
+    let normalized = runtime_environment::normalize(entries);
+    command.envs(&normalized);
+    // Integration tests use non-Android prefixes, which intentionally skip the Android policy.
+    if !normalized.contains_key("TERMUX__PREFIX") {
+        let old = env::var("LD_LIBRARY_PATH").unwrap_or_default();
+        command.env("LD_LIBRARY_PATH", format!("{}/lib:{old}", prefix.display()));
     }
-    command.env("LD_LIBRARY_PATH", value);
 }
 
 fn restore_private_tools(prefix: &Path) -> io::Result<()> {

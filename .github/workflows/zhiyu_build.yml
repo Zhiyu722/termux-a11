@@ -99,7 +99,7 @@ jobs:
             ~/.cargo/git
             rust/termux-core/target
             rust/zhiyu-dpkg/target
-          key: rust-core-${{ runner.os }}-1.85.1-${{ hashFiles('rust/termux-core/Cargo.lock', 'rust/termux-core/Cargo.toml', 'rust/termux-core/src/**', 'rust/zhiyu-dpkg/Cargo.lock', 'rust/zhiyu-dpkg/Cargo.toml', 'rust/zhiyu-dpkg/src/**') }}
+          key: rust-core-${{ runner.os }}-1.85.1-${{ hashFiles('rust/termux-core/Cargo.lock', 'rust/termux-core/Cargo.toml', 'rust/termux-core/src/**', 'rust/runtime_environment.rs', 'rust/zhiyu-dpkg/Cargo.lock', 'rust/zhiyu-dpkg/Cargo.toml', 'rust/zhiyu-dpkg/src/**') }}
           restore-keys: rust-core-${{ runner.os }}-1.85.1-
       - name: Test Rust process core
         run: |
@@ -108,6 +108,7 @@ jobs:
           cargo build --locked --manifest-path rust/zhiyu-dpkg/Cargo.toml
           sudo python3 scripts/test-dpkg-upgrade.py
           sudo python3 scripts/test-apt-upgrade.py
+          python3 scripts/test-runtime-environment.py
           cargo build --locked --manifest-path rust/termux-core/Cargo.toml
           cc -Wall -Wextra -Werror -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
             terminal-emulator/src/test/native/wait-for-test.c -Lrust/termux-core/target/debug \

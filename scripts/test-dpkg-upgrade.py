@@ -48,6 +48,8 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-upgrade-') as temporary:
         # Simulate an upstream dpkg upgrade replacing the user-facing tool.
         for name in ('dpkg', 'dpkg-deb', 'dpkg-split'):
             (payload / name).write_text('broken official tool ' + version)
+        shutil.copyfile(shutil.which('true'), payload / 'proot')
+        (payload / 'proot').chmod(0o755)
         (payload / 'config').write_text('/data/data/com.termux/files/usr/etc/dpkg\n')
         (payload / 'config-link').symlink_to('/data/data/com.termux/files/usr/bin/config')
         # Exercise tools while dpkg is still running, before the wrapper's
@@ -72,6 +74,11 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-upgrade-') as temporary:
         subprocess.run([dpkg_deb, '--build', str(extra_stage), str(extra_archive)], check=True)
         subprocess.run([str(wrapper), '--install=' + str(archive), str(extra_archive)],
             env=environment, check=True)
+        assert (prefix / 'bin/proot').read_bytes() == wrapper.read_bytes()
+        assert (prefix / 'bin/.zhiyu-proot-native').read_bytes() == Path(shutil.which('true')).read_bytes()
+        manifest = (admin / 'info/zhiyu-path-regression.list').read_text()
+        assert str(prefix / 'bin/.zhiyu-proot-native') in manifest
+        assert str(prefix / 'bin/.zhiyu-proot-wrapper-v1') in manifest
         assert (prefix / 'bin/after-dpkg').read_text() == 'second archive ' + version
         assert (prefix / 'bin/dpkg').read_bytes() == wrapper.read_bytes()
         assert (prefix / 'bin/config').read_text() == str(prefix / 'etc/dpkg') + '\n'

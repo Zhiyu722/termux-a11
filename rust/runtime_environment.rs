@@ -1,0 +1,105 @@
+//! One runtime environment policy for JNI sessions, background commands and dpkg children.
+//! Pure transformation: never changes the app process environment or touches user files.
+use std::collections::BTreeMap;
+
+pub const MANAGED: &[&str] = &[
+    "PREFIX", "HOME", "TMPDIR", "LD_LIBRARY_PATH", "TERMUX__PREFIX", "TERMUX__HOME",
+    "TERMUX_APP__PACKAGE_NAME", "TERMUX_APP__DATA_DIR", "TERMUX_APP__FILES_DIR",
+    "TERMUX_APP__CACHE_DIR", "PROOT_TMP_DIR", "PROOT_LOADER", "PROOT_LOADER_32",
+];
+const OLD: &str = "/data/data/com.termux";
+
+pub fn normalize(mut env: BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let Some(prefix) = env.get("PREFIX").cloned() else { return env; };
+    // Do not inject Android paths into guest distros or failsafe system shells.
+    // Isolated integration tests use the same app directory suffix under /tmp.
+    let Some(data) = prefix.strip_suffix("/files/usr") else { return env; };
+    if !(data.starts_with("/data/data/") || data.starts_with("/data/user/") || data.ends_with("/com.zhiyu.termux")) { return env; }
+    let data = data.to_owned();
+    let package = data.rsplit('/').next().unwrap_or_default().to_owned();
+    for key in ["HOME", "TMPDIR", "PROOT_TMP_DIR", "PROOT_LOADER", "PROOT_LOADER_32"] {
+        if let Some(value) = env.get_mut(key) {
+            *value = value.replace(OLD, &data);
+        }
+    }
+    let home = env.entry("HOME".into()).or_insert_with(|| format!("{data}/files/home")).clone();
+    let tmp = env.entry("TMPDIR".into()).or_insert_with(|| format!("{prefix}/tmp")).clone();
+    for (key, value) in [
+        ("TERMUX__PREFIX", prefix.clone()), ("TERMUX__HOME", home),
+        ("TERMUX_APP__PACKAGE_NAME", package), ("TERMUX_APP__DATA_DIR", data.clone()),
+        ("TERMUX_APP__FILES_DIR", format!("{data}/files")),
+    ] { env.insert(key.into(), value); }
+    // Preserve Android's actual cache directory (credential-encrypted paths may differ).
+    env.entry("TERMUX_APP__CACHE_DIR".into()).or_insert_with(|| format!("{data}/cache"));
+    env.entry("PROOT_TMP_DIR".into()).or_insert(tmp);
+    env.entry("PROOT_LOADER".into()).or_insert_with(|| format!("{prefix}/libexec/proot/loader"));
+    env.entry("PROOT_LOADER_32".into()).or_insert_with(|| format!("{prefix}/libexec/proot/loader32"));
+    let lib = format!("{prefix}/lib");
+    let mut paths = vec![lib.clone()];
+    if let Some(old) = env.get("LD_LIBRARY_PATH") {
+        for part in old.split(':').filter(|part| !part.is_empty()) {
+            let part = part.replace(OLD, &data);
+            if !paths.contains(&part) { paths.push(part); }
+        }
+    }
+    env.insert("LD_LIBRARY_PATH".into(), paths.join(":"));
+    env
+}
+
+pub fn shell_exports(env: &BTreeMap<String, String>) -> String {
+    MANAGED.iter().filter_map(|key| env.get(*key).map(|value|
+        format!("export {key}='{}'\n", value.replace('\'', "'\\''")))).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn app() -> BTreeMap<String, String> {
+        [("PREFIX", "/data/data/com.zhiyu.termux/files/usr"),
+         ("HOME", "/data/data/com.zhiyu.termux/files/home")]
+            .into_iter().map(|(k,v)| (k.into(),v.into())).collect()
+    }
+    #[test]
+    fn all_launch_routes_receive_aliases_and_proot_overrides() {
+        let env = normalize(app());
+        assert_eq!(env["TERMUX__PREFIX"], env["PREFIX"]);
+        assert_eq!(env["TERMUX__HOME"], env["HOME"]);
+        assert_eq!(env["PROOT_TMP_DIR"], format!("{}/tmp", env["PREFIX"]));
+        assert_eq!(env["PROOT_LOADER"], format!("{}/libexec/proot/loader", env["PREFIX"]));
+        assert_eq!(env["PROOT_LOADER_32"], format!("{}/libexec/proot/loader32", env["PREFIX"]));
+        assert_eq!(env["TERMUX_APP__PACKAGE_NAME"], "com.zhiyu.termux");
+        assert_eq!(normalize(env.clone()), env);
+    }
+    #[test]
+    fn preserve_custom_directories_and_relocate_stale_defaults() {
+        let mut env = app();
+        env.insert("TMPDIR".into(), "/data/data/com.termux/files/usr/tmp".into());
+        env.insert("PROOT_LOADER".into(), "/custom/loader".into());
+        env.insert("PROOT_TMP_DIR".into(), "/custom/tmp".into());
+        env.insert("TERMUX_APP__CACHE_DIR".into(), "/data/user/0/com.zhiyu.termux/cache".into());
+        env.insert("LD_LIBRARY_PATH".into(), "/data/data/com.termux/files/usr/lib:/system/lib64::/system/lib64".into());
+        let env = normalize(env);
+        assert_eq!(env["TMPDIR"], format!("{}/tmp", env["PREFIX"]));
+        assert_eq!(env["PROOT_LOADER"], "/custom/loader");
+        assert_eq!(env["PROOT_TMP_DIR"], "/custom/tmp");
+        assert_eq!(env["TERMUX_APP__CACHE_DIR"], "/data/user/0/com.zhiyu.termux/cache");
+        assert_eq!(env["LD_LIBRARY_PATH"], format!("{}/lib:/system/lib64", env["PREFIX"]));
+    }
+    #[test]
+    fn no_android_paths_in_guest_or_failsafe_environment() {
+        for prefix in [None, Some("/usr"), Some("/tmp/test/usr")] {
+            let mut env = BTreeMap::new();
+            if let Some(prefix) = prefix { env.insert("PREFIX".into(), prefix.into()); }
+            assert_eq!(normalize(env.clone()), env);
+        }
+    }
+    #[test]
+    fn shell_exports_quote_values_and_never_export_arbitrary_keys() {
+        let mut env = app();
+        env.insert("PROOT_TMP_DIR".into(), "/tmp/it's $safe`value`".into());
+        env.insert("UNRELATED_SECRET".into(), "must not print".into());
+        let output = shell_exports(&normalize(env));
+        assert!(output.contains("export PROOT_TMP_DIR='/tmp/it'\\''s $safe`value`'"));
+        assert!(!output.contains("UNRELATED_SECRET"));
+    }
+}

@@ -340,3 +340,35 @@ pub unsafe extern "system" fn Java_com_termux_terminal_JNI_mouse(
         motion != 0, sgr != 0) else { return null_mut(); };
     Env(env).byte_array(&bytes)
 }
+
+/// Android bridge shared by interactive sessions and Runtime.exec background jobs.
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_termux_terminal_RuntimeEnvironment_normalize(
+    env: *mut JNIEnv, _: jclass, input: jobjectArray,
+) -> jobjectArray {
+    let e = Env(env);
+    let Some(values) = e.strings(input) else { e.throw(c"Invalid runtime environment"); return null_mut(); };
+    let mut entries = std::collections::BTreeMap::new();
+    for value in values {
+        if let Some((key, value)) = value.to_string_lossy().split_once('=') {
+            entries.insert(key.to_owned(), value.to_owned());
+        }
+    }
+    let entries = crate::runtime_environment::normalize(entries);
+    let jni = &**env;
+    let class = (jni.FindClass.unwrap())(env, c"java/lang/String".as_ptr());
+    if class.is_null() { return null_mut(); }
+    let output = (jni.NewObjectArray.unwrap())(env, entries.len() as jsize, class, null_mut());
+    (jni.DeleteLocalRef.unwrap())(env, class);
+    if output.is_null() { return null_mut(); }
+    for (index, (key, value)) in entries.iter().enumerate() {
+        // NewString handles ordinary Unicode correctly (NewStringUTF expects modified UTF-8).
+        let utf16: Vec<u16> = format!("{key}={value}").encode_utf16().collect();
+        let value = (jni.NewString.unwrap())(env, utf16.as_ptr(), utf16.len() as jsize);
+        if value.is_null() { return null_mut(); }
+        (jni.SetObjectArrayElement.unwrap())(env, output, index as jsize, value);
+        (jni.DeleteLocalRef.unwrap())(env, value);
+        if (jni.ExceptionCheck.unwrap())(env) != 0 { return null_mut(); }
+    }
+    output
+}

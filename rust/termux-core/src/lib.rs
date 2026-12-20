@@ -2,6 +2,8 @@
 mod csi;
 mod jni;
 mod keys;
+#[path = "../../runtime_environment.rs"]
+mod runtime_environment;
 mod pty;
 mod transport;
 mod width;

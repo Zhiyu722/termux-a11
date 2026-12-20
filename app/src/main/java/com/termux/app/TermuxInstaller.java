@@ -141,6 +141,19 @@ final class TermuxInstaller {
             throw new IOException("Could not create shell profile directory");
         copyAssetAtomically(context, "zhiyu-library-path.sh",
             new File(profileParts, "00-zhiyu-library-path.sh"), 0600);
+        if (wrapperAsset.equals("zhiyu-dpkg")) {
+            ProcessBuilder repair = new ProcessBuilder(wrapper.getAbsolutePath(), "--zhiyu-repair-runtime");
+            repair.environment().put("TERMUX_PREFIX", TERMUX_PREFIX_DIR.getAbsolutePath());
+            repair.environment().put("LD_LIBRARY_PATH", new File(TERMUX_PREFIX_DIR, "lib").getAbsolutePath());
+            repair.redirectErrorStream(true);
+            Process process = repair.start();
+            StringBuilder details = new StringBuilder();
+            try (BufferedReader output = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = output.readLine()) != null) details.append(line).append('\n');
+            }
+            if (process.waitFor() != 0) throw new IOException("Runtime migration failed: " + details);
+        }
         File marker = new File(TERMUX_PREFIX_DIR, "etc/.zhiyu-dpkg-prefix-v1");
         if (!marker.exists()) {
             try (FileOutputStream output = new FileOutputStream(marker)) {

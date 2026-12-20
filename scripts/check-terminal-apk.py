@@ -11,6 +11,7 @@ methods = re.findall(r'\bnative\s+[\w\[\]]+\s+(\w+)\s*\(', source)
 if not methods or len(methods) != len(set(methods)):
     raise SystemExit('Check the JNI method list for empty or overloaded declarations')
 expected = {'Java_com_termux_terminal_JNI_' + method for method in methods}
+expected.add('Java_com_termux_terminal_RuntimeEnvironment_normalize')
 if not sys.argv[1:]:
     raise SystemExit('Expected at least one APK')
 for apk in sys.argv[1:]:

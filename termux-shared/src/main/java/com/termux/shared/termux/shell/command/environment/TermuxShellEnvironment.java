@@ -15,6 +15,8 @@ import com.termux.shared.termux.TermuxBootstrap;
 import com.termux.shared.termux.TermuxConstants;
 import com.termux.shared.termux.shell.TermuxShellUtils;
 
+import com.termux.terminal.RuntimeEnvironment;
+
 import java.nio.charset.Charset;
 import java.util.HashMap;
 
@@ -93,6 +95,17 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
             }
         }
 
+        if (!isFailSafe) {
+            environment.put("TERMUX_APP__CACHE_DIR", currentPackageContext.getCacheDir().getAbsolutePath());
+            String[] entries = new String[environment.size()];
+            int index = 0;
+            for (java.util.Map.Entry<String, String> entry : environment.entrySet())
+                entries[index++] = entry.getKey() + "=" + entry.getValue();
+            for (String entry : RuntimeEnvironment.normalize(entries)) {
+                int equals = entry.indexOf('=');
+                if (equals > 0) environment.put(entry.substring(0, equals), entry.substring(equals + 1));
+            }
+        }
         return environment;
     }
 
