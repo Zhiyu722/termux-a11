@@ -12,7 +12,7 @@ fn server(value: &str) -> bool {
     let (address, scope) = value.split_once('%').map_or((value, None), |(a,s)| (a, Some(s)));
     if scope.is_some_and(|s| s.is_empty() || !s.bytes().all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))) { return false; }
     match address.parse::<IpAddr>() {
-        Ok(ip) => !ip.is_unspecified() && !ip.is_loopback() && !ip.is_multicast()
+        Ok(ip) => !ip.is_unspecified() && !ip.is_multicast()
             && (scope.is_none() || ip.is_ipv6()),
         Err(_) => false,
     }
@@ -85,7 +85,7 @@ pub fn resolver_source(prefix: &Path) -> Option<PathBuf> {
     let custom = prefix.join(CUSTOM);
     if custom.exists() {
         return read_config(&custom).ok().filter(|text| nameservers(text).iter().any(|s|
-            server(s) || s.parse::<IpAddr>().is_ok_and(|ip| !ip.is_unspecified() && !ip.is_multicast())))
+            server(s)))
             .map(|_| custom);
     }
     let snapshot = prefix.join(SNAPSHOT);
@@ -116,7 +116,7 @@ pub fn guest_resolver(root: &Path) -> io::Result<Option<String>> {
                     if link.is_absolute() { resolved.clear(); }
                     resolved.push(link.strip_prefix("/").unwrap_or(&link));
                     for remaining in &components[index + 1..] { resolved.push(remaining.as_os_str()); }
-                    restart = Some(resolved);
+                    restart = Some(std::mem::take(&mut resolved));
                     break;
                 }
                 Ok(_) => (),
@@ -150,11 +150,13 @@ mod tests {
     #[test]
     fn validate_and_atomically_refresh_network_snapshot() {
         let root = temp();
-        save_android_dns(&root, &["127.0.0.1".into(), "0.0.0.0".into(), "223.5.5.5\nnameserver 1.1.1.1".into()]).unwrap();
+        save_android_dns(&root, &["224.0.0.1".into(), "0.0.0.0".into(), "223.5.5.5\nnameserver 1.1.1.1".into()]).unwrap();
         assert!(resolver_source(&root).is_none());
         save_android_dns(&root, &["223.5.5.5".into(), "223.5.5.5".into(), "fe80::1%wlan0".into()]).unwrap();
         let path = resolver_source(&root).unwrap();
         assert_eq!(nameservers(&read_config(&path).unwrap()), ["223.5.5.5", "fe80::1%wlan0"]);
+        save_android_dns(&root, &["127.0.0.1".into()]).unwrap();
+        assert_eq!(nameservers(&read_config(&path).unwrap()), ["127.0.0.1"]);
         save_android_dns(&root, &["119.29.29.29".into()]).unwrap();
         assert_eq!(nameservers(&read_config(&path).unwrap()), ["119.29.29.29"]);
         fs::write(root.join(CUSTOM), "nameserver 192.168.1.1\nsearch lan\n").unwrap();

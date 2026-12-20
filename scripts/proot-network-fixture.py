@@ -27,14 +27,8 @@ read_resolver = ['/bin/bash', '--noprofile', '--norc', '-c', 'printf "%s" "$(< /
 result = run(read_resolver)
 assert result.returncode == 0 and result.stdout == original.rstrip(), (result.stdout, result.stderr)
 
-route = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-try:
-    # connect selects a source address without sending a packet.
-    route.connect(('192.0.2.1', 9))
-    address = route.getsockname()[0]
-finally:
-    route.close()
-assert not address.startswith('127.'), address
+# Containers share the host network, so VPN/local DNS listeners are valid too.
+address = '127.0.0.2'
 subprocess.run([str(wrapper), '--zhiyu-network-snapshot', address], env=guest_env, check=True)
 snapshot = prefix / 'etc/zhiyu/network/resolv.conf'
 expected = snapshot.read_text().rstrip()

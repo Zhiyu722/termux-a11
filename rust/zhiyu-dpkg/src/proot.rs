@@ -82,7 +82,15 @@ pub fn resolver_is_bound(args: &[OsString]) -> bool {
         if let Some(binding) = binding {
             let target = binding.split_once(':').map_or(binding, |(_, target)| target)
                 .trim_end_matches('!').trim_end_matches('/');
-            if target.is_empty() || target == "/etc" || target == "/etc/resolv.conf" { return true; }
+            let mut normalized = std::path::PathBuf::new();
+            for part in Path::new(target).components() {
+                match part {
+                    std::path::Component::ParentDir => { normalized.pop(); }
+                    std::path::Component::CurDir => (),
+                    other => normalized.push(other.as_os_str()),
+                }
+            }
+            if target.is_empty() || normalized == Path::new("/etc") || normalized == Path::new("/etc/resolv.conf") { return true; }
         }
         // Skip the value of every other option as well: an option-looking cwd
         // must never be mistaken for a user resolver binding.
@@ -159,7 +167,8 @@ mod tests {
     fn preserve_user_resolver_bindings_and_last_root() {
         for args in [a(&["-r", "/guest", "-b", "/custom:/etc/resolv.conf", "/bin/sh"]),
             a(&["--rootfs=/guest", "--bind=/custom:/etc/", "/bin/sh"]),
-            a(&["-r", "/guest", "--mount=/etc/resolv.conf", "/bin/sh"])] {
+            a(&["-r", "/guest", "--mount=/etc/resolv.conf", "/bin/sh"]),
+            a(&["-r", "/guest", "--bind=/custom:/etc/../etc/./resolv.conf!", "/bin/sh"]) ] {
             assert!(resolver_is_bound(&args));
         }
         assert!(!resolver_is_bound(&a(&["-r", "/guest", "-w", "--bind=/custom:/etc", "/bin/sh"])));
