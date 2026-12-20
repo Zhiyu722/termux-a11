@@ -113,7 +113,7 @@ pub unsafe extern "C" fn zhiyu_wait_for(pid: c_int) -> c_int {
     if pid <= 0 { return 127; }
     loop {
         let mut status = 0;
-        let result = libc::waitpid(pid, &mut status, 0);
+        let result = libc::waitpid(pid, &mut status, libc::WUNTRACED | libc::WCONTINUED);
         if result < 0 {
             if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) { continue; }
             return 127;

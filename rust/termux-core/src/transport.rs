@@ -47,6 +47,11 @@ pub fn close(id: i64) {
 }
 
 impl Session {
+    pub fn foreground_group(&self) -> Option<i32> {
+        let group = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
+        (group > 0).then_some(group)
+    }
+
     pub fn resize(&self, rows: i32, cols: i32, w: i32, h: i32) {
         unsafe { crate::pty::zhiyu_set_pty_window_size(self.master.as_raw_fd(), rows, cols, w, h); }
     }

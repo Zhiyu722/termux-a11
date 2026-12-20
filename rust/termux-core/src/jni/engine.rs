@@ -63,6 +63,14 @@ pub extern "system" fn Java_com_termux_terminal_JNI_engineResize(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_termux_terminal_JNI_engineForeground(
+    _: *mut JNIEnv, _: jclass, id: jlong, pty: jlong, shell: jint,
+) -> jint {
+    let Some(group) = transport::session(pty).and_then(|s| s.foreground_group()) else { return -1; };
+    access(id, |t, _| t.foreground(group, shell)).unwrap_or(-1)
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_termux_terminal_JNI_engineReset(_: *mut JNIEnv, _: jclass, id: jlong) {
     access(id, |t, _| t.reset());
 }

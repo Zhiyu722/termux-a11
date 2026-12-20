@@ -298,7 +298,7 @@ public final class TerminalView extends View {
         // The emulator's cached value will be read in `updateSize()` when emulator is set.
         setTopRow(0, false);
 
-        updateSize();
+        recoverSessionInput();
 
         // Wait with enabling the scrollbar until we have a terminal to get scroll position from.
         setVerticalScrollBarEnabled(true);
@@ -947,6 +947,17 @@ public final class TerminalView extends View {
     }
 
     /** Check if the terminal size in rows and columns should be updated. */
+    /** Reapply actual view dimensions even if Android reports the same layout. */
+    public void recoverSessionInput() {
+        updateSize();
+        if (mTermSession != null && mEmulator != null) {
+            mTermSession.synchronizeInputProtocols();
+            mTermSession.updateSize(mEmulator.mColumns, mEmulator.mRows,
+                (int) mRenderer.getFontWidth(), mRenderer.getFontLineSpacing());
+        }
+        invalidate();
+    }
+
     public void updateSize() {
         int viewWidth = getWidth();
         int viewHeight = getHeight();

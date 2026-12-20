@@ -121,6 +121,8 @@ public final class TerminalEmulator implements AutoCloseable {
      * @param mouseButton one of the MOUSE_* constants of this class.
      */
     public void sendMouseEvent(int mouseButton, int column, int row, boolean pressed) {
+        syncInputProtocols();
+        if (!isMouseTrackingActive()) return;
         byte[] data = JNI.mouse(mouseButton, column, row, pressed, mColumns, mRows,
             isDecsetInternalBitSet(DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT),
             isDecsetInternalBitSet(DECSET_BIT_MOUSE_PROTOCOL_SGR));
@@ -183,21 +185,36 @@ public final class TerminalEmulator implements AutoCloseable {
         this.mCursorBlinkState = cursorBlinkState;
     }
 
+    private void syncInputProtocols() {
+        if (mSession instanceof TerminalSession) {
+            ((TerminalSession) mSession).synchronizeInputProtocols();
+        }
+    }
+
+    void synchronizeInputProtocols(long pty, int shellPid) {
+        int flags = JNI.engineForeground(handle, pty, shellPid);
+        if (flags >= 0) mCurrentDecSetFlags = flags;
+    }
+
     public boolean isKeypadApplicationMode() {
+        syncInputProtocols();
         return isDecsetInternalBitSet(DECSET_BIT_APPLICATION_KEYPAD);
     }
 
     public boolean isCursorKeysApplicationMode() {
+        syncInputProtocols();
         return isDecsetInternalBitSet(DECSET_BIT_APPLICATION_CURSOR_KEYS);
     }
 
     /** If mouse events are being sent as escape codes to the terminal. */
     public boolean isMouseTrackingActive() {
+        syncInputProtocols();
         return isDecsetInternalBitSet(DECSET_BIT_MOUSE_TRACKING_PRESS_RELEASE) || isDecsetInternalBitSet(DECSET_BIT_MOUSE_TRACKING_BUTTON_EVENT);
     }
 
     /** Decode in bounded chunks. Android supplies its own Unicode assignment table. */
     public void append(byte[] buffer, int length) {
+        syncInputProtocols();
         if (length < 0 || length > buffer.length) throw new IndexOutOfBoundsException();
         for (int offset = 0; offset < length;) {
             int chunk = Math.min(mDecoded.length - 1, length - offset);
@@ -354,6 +371,7 @@ public final class TerminalEmulator implements AutoCloseable {
 
     /** If DECSET 2004 is set, prefix paste with "\033[200~" and suffix with "\033[201~". */
     public void paste(String text) {
+        syncInputProtocols();
         byte[] data = JNI.paste(text, isDecsetInternalBitSet(DECSET_BIT_BRACKETED_PASTE_MODE));
         if (data != null) mSession.write(data, 0, data.length);
     }

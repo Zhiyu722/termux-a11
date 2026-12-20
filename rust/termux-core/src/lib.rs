@@ -18,13 +18,13 @@ mod utf8;
 /// normal exit codes are positive, terminating signals are negative.
 /// Stopped and continued children have not exited yet.
 pub fn decode_wait_status(status: i32) -> Option<i32> {
-    let signal = status & 0x7f;
-    if signal == 0 {
-        Some((status >> 8) & 0xff)
-    } else if signal == 0x7f {
-        None
+    if libc::WIFEXITED(status) {
+        Some(libc::WEXITSTATUS(status))
+    } else if libc::WIFSIGNALED(status) {
+        Some(-libc::WTERMSIG(status))
     } else {
-        Some(-signal)
+        // WIFSTOPPED and WIFCONTINUED are lifecycle events, never completion.
+        None
     }
 }
 
@@ -54,7 +54,11 @@ mod tests {
 
     #[test]
     fn stopped_or_continued_is_not_an_exit() {
-        assert_eq!(decode_wait_status((19 << 8) | 0x7f), None);
+        for signal in [libc::SIGSTOP, libc::SIGTSTP, libc::SIGTTIN, libc::SIGTTOU] {
+            assert_eq!(decode_wait_status((signal << 8) | 0x7f), None);
+        }
+        // A shell may really exit with 128 + SIGSTOP. Do not disguise that exit.
+        assert_eq!(decode_wait_status(147 << 8), Some(147));
         assert_eq!(decode_wait_status(0xffff), None);
     }
 }

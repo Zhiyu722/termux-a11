@@ -24,6 +24,7 @@ const BRACKETED: i32 = 1 << 10;
 const LR_MARGIN: i32 = 1 << 11;
 const RECT: i32 = 1 << 12;
 const PROTECT: i32 = 1 << 7;
+const INPUT_MODES: i32 = CURSOR_KEYS | KEYPAD | MOUSE | MOTION | FOCUS | MOUSE_SGR | BRACKETED;
 
 fn mode(value: i32) -> i32 {
     match value {
@@ -75,6 +76,8 @@ pub struct Terminal {
     control: String, control_limit: usize,
     title: Option<String>, title_stack: std::collections::VecDeque<Option<String>>,
     multipart: Option<graphics::Transfer>,
+    foreground: i32,
+    input_modes: std::collections::VecDeque<(i32, i32)>,
 }
 
 impl Terminal {
@@ -86,12 +89,30 @@ impl Terminal {
             saved_modes: WRAP | CURSOR, insert: false, pending_wrap: false,
             tabs: (0..cols).map(|i| i > 0 && i % 8 == 0).collect(),
             graphics: [false; 2], charset: 0, last: None, control: String::new(), control_limit: strings::CONTROL_LIMIT,
-            title: None, title_stack: Default::default(), multipart: None }
+            title: None, title_stack: Default::default(), multipart: None, foreground: 0, input_modes: Default::default() }
+    }
+
+    /// A real PTY foreground-job transition changes protocol ownership.
+    /// Activity pause/resume alone must not reset a live full-screen program.
+    pub fn foreground(&mut self, group: i32, shell: i32) -> i32 {
+        if group <= 0 || shell <= 0 || group == self.foreground { return self.flags; }
+        if self.foreground > 0 {
+            self.input_modes.retain(|(pid, _)| *pid != self.foreground);
+            self.input_modes.push_back((self.foreground, self.flags & INPUT_MODES));
+            if self.input_modes.len() > 32 { self.input_modes.pop_front(); }
+            let restored = self.input_modes.iter().find(|(pid, _)| *pid == group)
+                .map(|(_, flags)| *flags).unwrap_or(0);
+            self.flags = (self.flags & !INPUT_MODES) | restored;
+        }
+        self.foreground = group;
+        self.flags
     }
 
     pub fn reset(&mut self) {
         let mut fresh = Self::new(self.cols, self.rows, self.cell_w, self.cell_h);
         fresh.active = self.active;
+        fresh.foreground = self.foreground;
+        fresh.input_modes = std::mem::take(&mut self.input_modes);
         fresh.x = self.x;
         fresh.y = self.y;
         fresh.scrolled = self.scrolled;
@@ -394,6 +415,27 @@ mod tests {
 
     fn make_screen(cols: usize, rows: usize) -> Screen {
         Screen::new(cols, rows, rows, crate::screen::NORMAL)
+    }
+
+    #[test]
+    fn input_protocols_follow_jobs_without_clearing_screen_or_parser() {
+        let mut t = Terminal::new(80, 24, 8, 16);
+        t.foreground(100, 100);
+        t.flags |= BRACKETED;
+        t.foreground(200, 100);
+        assert_eq!(t.flags & INPUT_MODES, 0);
+        t.flags |= MOUSE | MOUSE_SGR | CURSOR_KEYS | KEYPAD | BRACKETED;
+        let job = t.flags;
+        t.x = 9; t.y = 3; t.active = 1;
+        t.state = State::Csi;
+        assert_eq!(t.foreground(200, 100), job);
+        t.foreground(100, 100);
+        assert_eq!(t.flags & INPUT_MODES, BRACKETED);
+        assert_eq!((t.x, t.y, t.active, t.state), (9, 3, 1, State::Csi));
+        assert_eq!(t.foreground(200, 100), job);
+        assert_eq!(t.foreground(-1, 100), job);
+        for group in 300..400 { t.foreground(group, 100); }
+        assert!(t.input_modes.len() <= 32);
     }
 
     #[test]

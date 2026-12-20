@@ -32,7 +32,7 @@ final class JNI {
     /**
      * Causes the calling thread to wait for the process associated with the receiver to finish executing.
      *
-     * @return if >= 0, the exit status of the process. If < 0, the signal causing the process to stop negated.
+     * @return if >= 0, the exit status of the process. If < 0, the terminating signal negated. Stopped/continued children remain waiting.
      */
     public static native int waitFor(int processId);
 
@@ -57,6 +57,7 @@ final class JNI {
     static native long engineNew(long main, long alt, int cellWidth, int cellHeight);
     static native void engineDrop(long id);
     static native boolean engineResize(long id, int cols, int rows, int cellWidth, int cellHeight);
+    static native int engineForeground(long id, long pty, int shellPid);
     static native void engineReset(long id);
     static native void engineDec(long id, boolean enabled, int mode);
     static native void engineImage(long id, int lines, int newColumn);

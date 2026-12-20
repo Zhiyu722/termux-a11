@@ -96,6 +96,12 @@ public final class TerminalSession extends TerminalOutput {
         }
     }
 
+    /** Called on the main thread before protocol-dependent input and on reattach. */
+    public void synchronizeInputProtocols() {
+        if (mPty != 0 && mShellPid > 0 && mEmulator != null)
+            mEmulator.synchronizeInputProtocols(mPty, mShellPid);
+    }
+
     /** The terminal title as set through escape sequences or null if none set. */
     public String getTitle() {
         return (mEmulator == null) ? null : mEmulator.getTitle();
@@ -116,6 +122,7 @@ public final class TerminalSession extends TerminalOutput {
         mPty = pty;
         mShellPid = pid;
         mClient.setTerminalShellPid(this, pid);
+        synchronizeInputProtocols();
 
         // The native pump polls for incoming data and queued writes together.
         final Thread reader = new Thread(() -> {

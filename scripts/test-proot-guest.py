@@ -201,6 +201,10 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-real-proot-') as temporary:
     print('PASS: real PRoot repeated login profiles cannot reintroduce generated Android PATH; linked targets preserved')
     print('PASS: real PRoot prevents Android command fallback, supports native guest tools and host-only PATH repair')
     runpy.run_path('scripts/proot-network-fixture.py', init_globals=locals().copy())
+    lifecycle = runpy.run_path('scripts/test-session-lifecycle.py')
+    lifecycle['run_lifecycle'](str(prefix / 'bin/proot'),
+        [*proot_args, '--kill-on-exit', '/bin/bash', '--noprofile', '--norc', '-i'],
+        dict(guest_env, PS1='guest> '), str(rootfs), 'wrapper + native PRoot + static guest entry + Bash')
     # Fakeroot without a separate root runs host executables and must retain
     # their private library path, even though Linux containers must discard it.
     for options in [['-0'], ['--rootfs=/', '-0']]:

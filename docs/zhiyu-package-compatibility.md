@@ -189,3 +189,16 @@ guest tools using the guest package manager, for example apt install nano.
 Regression coverage includes a missing command available only in the bound host,
 direct first-exec lookup, a native guest counterpart, host-only PATH, custom guest
 directories, and real Linux nano/curl/python3/ls with poisoned host libraries.
+
+
+## Paused processes and terminal protocol ownership
+
+The Rust PTY waiter requests stopped/continued notifications, retries EINTR, and reports completion only for WIFEXITED or WIFSIGNALED. Stop/continue never reaches ptyFinish or Java session cleanup. A genuine shell exit 147 remains exit 147: its cause must be investigated in the shell/launcher, rather than hidden as a stop notification. The PRoot wrapper and static guest entry use exec, preserving the PID rather than adding a shell wait or set -e layer. PRoot's --kill-on-exit remains enabled; only real PRoot termination should trigger it.
+
+Input protocol ownership follows the kernel PTY foreground process group in Rust. Returning to an existing shell restores that shell's mouse, cursor/keypad, focus, SGR mouse and bracketed-paste modes; fg restores a stopped job's saved modes. Activity resume and reattachment to the same foreground group preserve the live program's state, parser, alternate screen and scrollback, and reapply the actual PTY dimensions. Output and protocol-dependent input synchronize foreground ownership. Missing PTY state leaves protocols unchanged. Saved job states are bounded to 32 groups. Programs that do not change process groups must restore their own terminal protocols; arbitrary custom shell scripts with set -e and wait require separate inspection.
+
+Regression coverage uses real interactive Bash PTYs and the wrapper/native PRoot/static guest entry chain, freezing and resuming the process group three times, checking waiter liveness, queued input, PID/PTY identity, terminal size, stopped foreground jobs with fg and a real exit 147. It supplements existing signal termination/EINTR tests. These Linux tests do not establish behavior for every Android vendor freezer implementation.
+
+An OEM freezing the entire app process group stops computation while frozen. Keeping the session alive across stop/continue does not provide freeze exemption or continued background computation. Such execution requires a vendor per-app exemption or an independently verified external service; tmux is not the application fix.
+
+Audit references: proot-distro v5.11.0 session_runtime.py executes the foreground PRoot with execvpe; the detached daemonization waitpid is outside the normal interactive login path. Its session_signals.py explicitly excludes STOP/CONT/TSTP/TTIN/TTOU from teardown signals. The pinned native PRoot 313522956f1b189a231ae26e06b345c323eb8f44 tracee/event.c distinguishes WIFEXITED, WIFSIGNALED and WIFSTOPPED; it retries interrupted waitpid, and 128+WTERMSIG is assigned only in the signaled branch. No unconditional WEXITSTATUS or shell set -e/wait layer was found in these foreground paths. OEM-specific real exit 147 still needs the actual launch/session log if it recurs; this patch does not invent a stopped event from that numeric exit code.
