@@ -72,6 +72,13 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-real-proot-') as temporary:
     result = run(['/bin/bash', '--noprofile', '--norc', '-c',
         'printf "<%s>" "${LD_LIBRARY_PATH-unset}"'], dict(guest_env, LD_LIBRARY_PATH='', LD_PRELOAD=''))
     assert result.returncode == 0 and result.stdout == '<>', (result.stdout, result.stderr)
+    # A direct PRoot invocation inherits the normal host shell's LD paths. These
+    # must be stripped too; preserving only pd's clean environment is insufficient.
+    for path in [str(prefix / 'lib'), str(prefix / 'lib') + ':/guest/custom path']:
+        result = run(['/bin/bash', '--noprofile', '--norc', '-c', 'printf "%s" "${LD_LIBRARY_PATH-unset}"'],
+            dict(guest_env, LD_LIBRARY_PATH=path, LD_PRELOAD=str(prefix / 'lib/libtermux-exec.so')))
+        expected = '/guest/custom path' if ':' in path else 'unset'
+        assert result.returncode == 0 and result.stdout == expected, (result.stdout, result.stderr)
     result = run(['/script', 'space and $literal'])
     assert result.returncode == 0 and result.stdout == 'script:space and $literal\n', (result.stdout, result.stderr)
     result = run(['bash', '--noprofile', '--norc', '-c', 'printf "%s" "$LD_LIBRARY_PATH"'], dict(guest_env, LD_LIBRARY_PATH='/guest/custom path'))

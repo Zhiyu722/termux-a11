@@ -1,7 +1,24 @@
 //! Preserve PRoot options while placing a static environment boundary before the guest.
-use std::{ffi::OsString, path::Path};
+use std::{ffi::OsString, os::unix::ffi::{OsStrExt, OsStringExt}, path::Path};
 
 pub const GUEST_ENTRY: &str = "/.zhiyu-proot-enter";
+
+/// Discard library entries that belong to Android's app prefix, retaining guest
+/// overrides and exact empty values. Applies to direct PRoot calls as well as pd.
+pub fn guest_override(key: &str, value: OsString, prefix: &Path) -> Option<OsString> {
+    if !matches!(key, "LD_LIBRARY_PATH" | "LD_PRELOAD") || value.is_empty() { return Some(value); }
+    let host = prefix.as_os_str().as_bytes();
+    let old = b"/data/data/com.termux/files/usr";
+    let host_path = |part: &[u8]| [host, &old[..]].iter().any(|base|
+        part == *base || (part.starts_with(base) && part.get(base.len()) == Some(&b'/')));
+    let mut changed = false;
+    let parts: Vec<_> = value.as_os_str().as_bytes().split(|byte|
+        *byte == b':' || (key == "LD_PRELOAD" && byte.is_ascii_whitespace()))
+        .filter(|part| { let remove = host_path(part); changed |= remove; !remove }).collect();
+    if !changed { return Some(value); }
+    if parts.is_empty() { return None; }
+    Some(OsString::from_vec(parts.join(&b':')))
+}
 
 pub fn guest_start(args: &[OsString]) -> Option<usize> {
     let mut i = 0;
@@ -45,6 +62,16 @@ pub fn arguments(args: &[OsString], helper: &Path, original: &[(OsString, OsStri
 mod tests {
     use super::*;
     fn a(values: &[&str]) -> Vec<OsString> { values.iter().map(OsString::from).collect() }
+    #[test]
+    fn remove_host_libraries_in_direct_launches_but_keep_guest_values() {
+        let prefix = Path::new("/data/data/com.zhiyu.termux/files/usr");
+        assert!(guest_override("LD_LIBRARY_PATH", prefix.join("lib").into_os_string(), prefix).is_none());
+        assert_eq!(guest_override("LD_LIBRARY_PATH", "/guest/lib:/data/data/com.termux/files/usr/lib:/data/data/com.zhiyu.termux/files/usr/lib".into(), prefix), Some("/guest/lib".into()));
+        assert_eq!(guest_override("LD_PRELOAD", "/data/data/com.zhiyu.termux/files/usr/lib/libtermux-exec.so /guest/lib/extra.so".into(), prefix), Some("/guest/lib/extra.so".into()));
+        assert_eq!(guest_override("LD_LIBRARY_PATH", "".into(), prefix), Some("".into()));
+        assert_eq!(guest_override("LD_LIBRARY_PATH", "/guest/lib::".into(), prefix), Some("/guest/lib::".into()));
+        assert_eq!(guest_override("PROOT_TMP_DIR", "/custom/tmp".into(), prefix), Some("/custom/tmp".into()));
+    }
     #[test]
     fn handle_pd_options_and_separated_option_values() {
         let args = a(&["--kill-on-exit", "--link2symlink", "--sysvipc", "--kernel-release=Linux with spaces", "-L", "--change-id=0:0", "--rootfs=.", "--cwd=/root", "--bind=/dev", "-b", "/host path:/guest path", "/bin/bash", "-l"]);

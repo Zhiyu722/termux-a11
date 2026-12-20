@@ -73,15 +73,17 @@ outside this app's sandbox.
 PRoot itself is an Android process and needs the private prefix library path.
 Its first Linux guest executable must not inherit the overrides added only to
 start that Android process. The Rust wrapper binds a statically linked musl Rust
-entry at `/.zhiyu-proot-enter`. This entry restores the caller's original
+entry at `/.zhiyu-proot-enter`. This entry restores the caller's guest
 LD_LIBRARY_PATH, LD_PRELOAD and PRoot loader/temp variables (including unset and
 empty values), then directly execs the original command. It has no ELF dynamic
 interpreter and runs before Bash, env or their shared libraries are loaded.
 Only PRoot's host overrides are added by the wrapper; it does not populate a
 clean distro environment with the app's TMPDIR or TERMUX metadata.
 
-This boundary preserves explicitly supplied guest library settings. It does not
-repair an already incorrect library path deliberately supplied by the caller,
+The wrapper filters entries inside the host prefix and the old official prefix
+from LD_LIBRARY_PATH and LD_PRELOAD, including direct launches from a host shell.
+It preserves other explicitly supplied guest library settings. It does not
+repair unrelated incorrect library paths deliberately supplied by the caller,
 or guarantee execution of every foreign-architecture image through QEMU.
 A missing static entry stops launch with an actionable error instead of silently
 passing the host library environment into the guest.
