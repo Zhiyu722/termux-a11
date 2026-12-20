@@ -3,16 +3,16 @@ use std::{ffi::OsString, os::unix::ffi::{OsStrExt, OsStringExt}, path::Path};
 
 pub const GUEST_ENTRY: &str = "/.zhiyu-proot-enter";
 
-/// Discard library entries that belong to Android's app prefix, retaining guest
+/// Discard host library, trust and terminal database paths, retaining guest
 /// overrides and exact empty values. Applies to direct PRoot calls as well as pd.
 pub fn guest_override(key: &str, value: OsString, prefix: &Path) -> Option<OsString> {
-    if matches!(key, "SSL_CERT_FILE" | "SSL_CERT_DIR" | "CURL_CA_BUNDLE" | "OPENSSL_CONF") {
+    if matches!(key, "SSL_CERT_FILE" | "SSL_CERT_DIR" | "CURL_CA_BUNDLE" | "OPENSSL_CONF" | "TERMINFO") {
         let path = Path::new(&value);
         return if path.starts_with(prefix) || path.starts_with("/data/data/com.termux/files/usr") {
             None
         } else { Some(value) };
     }
-    if !matches!(key, "LD_LIBRARY_PATH" | "LD_PRELOAD") || value.is_empty() { return Some(value); }
+    if !matches!(key, "LD_LIBRARY_PATH" | "LD_PRELOAD" | "TERMINFO_DIRS") || value.is_empty() { return Some(value); }
     let host = prefix.as_os_str().as_bytes();
     let old = b"/data/data/com.termux/files/usr";
     let host_path = |part: &[u8]| [host, &old[..]].iter().any(|base|
@@ -111,6 +111,17 @@ mod tests {
         assert_eq!(guest_override("SSL_CERT_FILE", "/guest/ca.pem".into(), prefix), Some("/guest/ca.pem".into()));
         assert_eq!(guest_override("SSL_CERT_DIR", "".into(), prefix), Some("".into()));
         assert_eq!(guest_override("PROOT_TMP_DIR", "/custom/tmp".into(), prefix), Some("/custom/tmp".into()));
+    }
+    #[test]
+    fn separate_host_and_guest_terminal_databases() {
+        let prefix = Path::new("/data/data/com.zhiyu.termux/files/usr");
+        assert!(guest_override("TERMINFO", prefix.join("share/terminfo").into_os_string(), prefix).is_none());
+        assert!(guest_override("TERMINFO", "/data/data/com.termux/files/usr/share/terminfo".into(), prefix).is_none());
+        assert_eq!(guest_override("TERMINFO", "/guest/db".into(), prefix), Some("/guest/db".into()));
+        assert!(guest_override("TERMINFO_DIRS", prefix.join("share/terminfo").into_os_string(), prefix).is_none());
+        assert_eq!(guest_override("TERMINFO_DIRS", "/guest/db:/data/data/com.termux/files/usr/share/terminfo::/data/data/com.zhiyu.termux/files/usr/share/terminfo".into(), prefix), Some("/guest/db:".into()));
+        assert_eq!(guest_override("TERMINFO_DIRS", "".into(), prefix), Some("".into()));
+        assert_eq!(guest_override("TERMINFO", "".into(), prefix), Some("".into()));
     }
     #[test]
     fn handle_pd_options_and_separated_option_values() {

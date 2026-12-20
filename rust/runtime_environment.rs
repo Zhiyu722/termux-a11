@@ -7,6 +7,7 @@ pub const MANAGED: &[&str] = &[
     "TERMUX_APP__PACKAGE_NAME", "TERMUX_APP__DATA_DIR", "TERMUX_APP__FILES_DIR",
     "TERMUX_APP__CACHE_DIR", "PROOT_TMP_DIR", "PROOT_LOADER", "PROOT_LOADER_32",
     "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE", "OPENSSL_CONF",
+    "TERMINFO", "TERMINFO_DIRS",
 ];
 const OLD: &str = "/data/data/com.termux";
 
@@ -46,6 +47,18 @@ pub fn normalize(mut env: BTreeMap<String, String>) -> BTreeMap<String, String> 
                 *value = format!("{data}{}", &value[OLD.len()..]);
             }
         }).or_insert_with(|| format!("{prefix}/{suffix}"));
+    }
+    // ncurses also retains its compiled-in official app prefix. Normalize each
+    // search-list entry separately, preserving custom directories and empty
+    // entries (which request ncurses' built-in fallback directories).
+    for key in ["TERMINFO", "TERMINFO_DIRS"] {
+        env.entry(key.into()).and_modify(|value| {
+            *value = value.split(':').map(|part| {
+                if part == OLD || part.starts_with(&format!("{OLD}/")) {
+                    format!("{data}{}", &part[OLD.len()..])
+                } else { part.to_owned() }
+            }).collect::<Vec<_>>().join(":");
+        }).or_insert_with(|| format!("{prefix}/share/terminfo"));
     }
     let lib = format!("{prefix}/lib");
     let mut paths = vec![lib.clone()];
@@ -112,6 +125,31 @@ mod tests {
         assert_eq!(env["SSL_CERT_DIR"], "");
         assert_eq!(env["OPENSSL_CONF"], format!("{}/etc/tls/openssl.cnf", env["PREFIX"]));
         assert_eq!(normalize(env.clone()), env);
+    }
+    #[test]
+    fn terminal_database_paths_follow_prefix_and_preserve_user_search_lists() {
+        let defaults = normalize(app());
+        for key in ["TERMINFO", "TERMINFO_DIRS"] {
+            assert_eq!(defaults[key], format!("{}/share/terminfo", defaults["PREFIX"]));
+        }
+        let mut env = app();
+        env.insert("TERMINFO".into(), "/custom/terminfo".into());
+        env.insert("TERMINFO_DIRS".into(), "/custom/db:/data/data/com.termux/files/usr/share/terminfo::/data/data/com.termux-other/db:".into());
+        env.insert("TERM".into(), "screen-256color".into());
+        let env = normalize(env);
+        assert_eq!(env["TERMINFO"], "/custom/terminfo");
+        assert_eq!(env["TERMINFO_DIRS"], format!("/custom/db:{}/share/terminfo::/data/data/com.termux-other/db:", env["PREFIX"]));
+        assert_eq!(env["TERM"], "screen-256color");
+        assert_eq!(normalize(env.clone()), env);
+        let mut empty = app();
+        empty.insert("TERMINFO".into(), "".into());
+        empty.insert("TERMINFO_DIRS".into(), "".into());
+        let empty = normalize(empty);
+        assert_eq!(empty["TERMINFO"], "");
+        assert_eq!(empty["TERMINFO_DIRS"], "");
+        let mut stale = app();
+        stale.insert("TERMINFO".into(), "/data/data/com.termux/files/usr/share/terminfo".into());
+        assert_eq!(normalize(stale)["TERMINFO"], defaults["TERMINFO"]);
     }
     #[test]
     fn no_android_paths_in_guest_or_failsafe_environment() {

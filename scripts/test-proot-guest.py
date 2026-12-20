@@ -40,12 +40,15 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-real-proot-') as temporary:
         target = rootfs / source.relative_to('/')
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
-    for executable in ['/bin/bash', '/usr/bin/env']:
+    for executable in ['/bin/bash', '/usr/bin/env', '/usr/bin/clear']:
         copy_file(executable)
         output = subprocess.check_output(['ldd', executable], text=True)
         for token in output.split():
             if token.startswith('/'):
                 copy_file(token)
+    terminfo_source = base / 'guest-terminal.src'
+    terminfo_source.write_text('zhiyu-guest-regression|isolated guest terminal,\n am, cols#80, lines#24, clear=\\E[H\\E[2J,\n')
+    subprocess.run(['tic', '-x', '-o', str(rootfs / 'usr/share/terminfo'), str(terminfo_source)], check=True)
     (rootfs / 'script').write_text('#!/bin/bash\nprintf "script:%s\\n" "$1"\n')
     (rootfs / 'script').chmod(0o755)
     stub = base / 'stub.c'
@@ -106,6 +109,18 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-real-proot-') as temporary:
     assert result.returncode == 0 and result.stdout == 'unset|unset|unset|unset', (result.stdout, result.stderr)
     result = run(tls_command, dict(tls_environment, SSL_CERT_FILE='/guest/ca.pem', SSL_CERT_DIR=''))
     assert result.returncode == 0 and result.stdout == '/guest/ca.pem||unset|unset', (result.stdout, result.stderr)
+    terminal_environment = dict(guest_env, TERM='zhiyu-guest-regression',
+        TERMINFO=str(prefix / 'share/terminfo'),
+        TERMINFO_DIRS='/data/data/com.termux/files/usr/share/terminfo:' + str(prefix / 'share/terminfo'))
+    terminal_command = ['/bin/bash', '--noprofile', '--norc', '-c',
+        'printf "%s|%s\\n" "${TERMINFO-unset}" "${TERMINFO_DIRS-unset}"; /usr/bin/clear']
+    result = run(terminal_command, terminal_environment)
+    assert result.returncode == 0 and result.stdout == 'unset|unset\n\x1b[H\x1b[2J', (result.stdout, result.stderr)
+    result = run(terminal_command, dict(terminal_environment,
+        TERMINFO='/usr/share/terminfo', TERMINFO_DIRS=str(prefix / 'share/terminfo') + ':/usr/share/terminfo:'))
+    assert result.returncode == 0 and result.stdout == '/usr/share/terminfo|/usr/share/terminfo:\n\x1b[H\x1b[2J', (result.stdout, result.stderr)
+    result = run(terminal_command, dict(terminal_environment, TERMINFO='', TERMINFO_DIRS=''))
+    assert result.returncode == 0 and result.stdout == '|\n\x1b[H\x1b[2J', (result.stdout, result.stderr)
     result = run(['/script', 'space and $literal'])
     assert result.returncode == 0 and result.stdout == 'script:space and $literal\n', (result.stdout, result.stderr)
     result = run(['bash', '--noprofile', '--norc', '-c', 'printf "%s" "$LD_LIBRARY_PATH"'], dict(guest_env, LD_LIBRARY_PATH='/guest/custom path'))
@@ -118,10 +133,12 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-real-proot-') as temporary:
     # their private library path, even though Linux containers must discard it.
     for options in [['-0'], ['--rootfs=/', '-0']]:
         result = subprocess.run([str(prefix / 'bin/proot'), *options, '/usr/bin/env'],
-            cwd=rootfs, env=dict(guest_env, LD_LIBRARY_PATH=str(prefix / 'lib'), SSL_CERT_FILE=str(prefix / 'etc/tls/cert.pem')),
+            cwd=rootfs, env=dict(guest_env, LD_LIBRARY_PATH=str(prefix / 'lib'), SSL_CERT_FILE=str(prefix / 'etc/tls/cert.pem'), TERMINFO=str(prefix / 'share/terminfo'), TERMINFO_DIRS=str(prefix / 'share/terminfo')),
             text=True, capture_output=True)
         assert result.returncode == 0 and ('LD_LIBRARY_PATH=' + str(prefix / 'lib')) in result.stdout.splitlines(), (result.returncode, result.stdout, result.stderr)
         assert ('SSL_CERT_FILE=' + str(prefix / 'etc/tls/cert.pem')) in result.stdout.splitlines(), result.stdout
+        for key in ['TERMINFO', 'TERMINFO_DIRS']:
+            assert (key + '=' + str(prefix / 'share/terminfo')) in result.stdout.splitlines(), result.stdout
     # Restoration after another app update must preserve the original native PRoot.
     native = (prefix / 'bin/.zhiyu-proot-native').read_bytes()
     subprocess.run([str(wrapper), '--zhiyu-repair-runtime'], env=guest_env, check=True)

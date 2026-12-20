@@ -22,6 +22,11 @@ def check_bootstrap(path: Path) -> None:
             raise ValueError("Bootstrap CA bundle contains no trust anchors")
         if not archive.read("etc/tls/openssl.cnf"):
             raise ValueError("Bootstrap OpenSSL configuration is empty")
+        # Terminal lookup must work on a fresh install without downloading data.
+        for terminal in ("xterm", "xterm-256color"):
+            entry = archive.read(f"share/terminfo/x/{terminal}")
+            if len(entry) < 12 or entry[:2] not in (b"\x1a\x01", b"\x1e\x02"):
+                raise ValueError(f"Missing or invalid bootstrap terminfo: {terminal}")
         stale_literals = (
             b"/data/data/com.termux",
             b'"com.termux.app.reload_style"',

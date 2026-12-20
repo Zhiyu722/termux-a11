@@ -119,3 +119,15 @@ repeated login and migration, and a clear failure for a missing entry asset.
 The APK checker verifies the ARM64 entry has no INTERP or NEEDED records.
 These host regressions do not replace Android ptrace and target-device distro
 login validation; verify actual container login after installing the APK.
+
+## Terminal database paths
+
+The shared Rust runtime policy exports TERMINFO and TERMINFO_DIRS pointing to
+`$PREFIX/share/terminfo`, avoiding ncurses' compiled-in official app prefix.
+It preserves custom paths, empty values and TERM, and relocates old official
+paths entry by entry in search lists. This covers sessions, background commands
+and the existing login profile without modifying user shell configuration.
+The static PRoot boundary removes host database paths before a separate guest
+starts, preserves guest paths and empty values, and retains host settings for
+rootless PRoot. CI reproduces missing terminfo with a unique compiled terminal
+entry and runs real clear commands both outside and inside a Linux guest.
