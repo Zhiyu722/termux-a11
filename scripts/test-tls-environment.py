@@ -74,6 +74,10 @@ else:
         request(dict(clean, SSL_CERT_FILE='/data/data/com.termux/files/usr/etc/tls/cert.pem'), 'accept')
         request(dict(clean, SSL_CERT_FILE=str(root / 'ca.pem')), 'accept')
         request(dict(clean, SSL_CERT_FILE=str(root / 'missing.pem'), SSL_CERT_DIR=str(tls / 'certs')), 'reject')
+        shutil.copyfile(root / 'ca.pem', tls / 'certs/zhiyu-test-ca.pem')
+        openssl('rehash', str(tls / 'certs'))
+        request(dict(clean, SSL_CERT_FILE=str(root / 'missing.pem'),
+            SSL_CERT_DIR='/nonexistent:/data/data/com.termux/files/usr/etc/tls/certs'), 'accept')
     finally:
         server.shutdown()
         server.server_close()

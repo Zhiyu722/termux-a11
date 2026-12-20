@@ -40,7 +40,12 @@ pub fn needs_bridge(text: Option<&str>) -> bool {
     servers == ["8.8.8.8", "8.8.4.4"] && directives.len() == 2
 }
 
-fn read_small(path: &Path) -> io::Result<String> {
+pub fn read_config(path: &Path) -> io::Result<String> {
+    // A rootfs may contain a FIFO or device in place of a resolver file. Never
+    // open one while assembling the launch arguments.
+    if !fs::metadata(path)?.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "resolver is not a regular file"));
+    }
     let mut text = String::new();
     fs::File::open(path)?.take(65537).read_to_string(&mut text)?;
     if text.len() > 65536 { return Err(io::Error::new(io::ErrorKind::InvalidData, "resolver configuration too large")); }
@@ -62,7 +67,7 @@ pub fn save_android_dns(prefix: &Path, addresses: &[String]) -> io::Result<()> {
     if servers.is_empty() { return Ok(()); }
     let content = format!("# Managed Android network DNS; use {CUSTOM} for an explicit override.\n{}",
         servers.iter().map(|s| format!("nameserver {s}\n")).collect::<String>());
-    if read_small(&target).ok().as_deref() == Some(&content) { return Ok(()); }
+    if read_config(&target).ok().as_deref() == Some(&content) { return Ok(()); }
     let directory = target.parent().unwrap();
     fs::create_dir_all(directory)?;
     let temporary = directory.join(format!(".resolv-{}-{}", std::process::id(), SERIAL.fetch_add(1, Ordering::Relaxed)));
@@ -79,12 +84,12 @@ pub fn save_android_dns(prefix: &Path, addresses: &[String]) -> io::Result<()> {
 pub fn resolver_source(prefix: &Path) -> Option<PathBuf> {
     let custom = prefix.join(CUSTOM);
     if custom.exists() {
-        return read_small(&custom).ok().filter(|text| nameservers(text).iter().any(|s|
+        return read_config(&custom).ok().filter(|text| nameservers(text).iter().any(|s|
             server(s) || s.parse::<IpAddr>().is_ok_and(|ip| !ip.is_unspecified() && !ip.is_multicast())))
             .map(|_| custom);
     }
     let snapshot = prefix.join(SNAPSHOT);
-    read_small(&snapshot).ok().filter(|text| nameservers(text).iter().any(|s| server(s)))
+    read_config(&snapshot).ok().filter(|text| nameservers(text).iter().any(|s| server(s)))
         .map(|_| snapshot)
 }
 
@@ -120,7 +125,7 @@ pub fn guest_resolver(root: &Path) -> io::Result<Option<String>> {
             }
         }
         if let Some(next) = restart { pending = next; continue; }
-        return read_small(&root.join(resolved)).map(Some);
+        return read_config(&root.join(resolved)).map(Some);
     }
     Err(io::Error::new(io::ErrorKind::InvalidData, "guest resolver symlink loop"))
 }
@@ -149,9 +154,9 @@ mod tests {
         assert!(resolver_source(&root).is_none());
         save_android_dns(&root, &["223.5.5.5".into(), "223.5.5.5".into(), "fe80::1%wlan0".into()]).unwrap();
         let path = resolver_source(&root).unwrap();
-        assert_eq!(nameservers(&read_small(&path).unwrap()), ["223.5.5.5", "fe80::1%wlan0"]);
+        assert_eq!(nameservers(&read_config(&path).unwrap()), ["223.5.5.5", "fe80::1%wlan0"]);
         save_android_dns(&root, &["119.29.29.29".into()]).unwrap();
-        assert_eq!(nameservers(&read_small(&path).unwrap()), ["119.29.29.29"]);
+        assert_eq!(nameservers(&read_config(&path).unwrap()), ["119.29.29.29"]);
         fs::write(root.join(CUSTOM), "nameserver 192.168.1.1\nsearch lan\n").unwrap();
         assert_eq!(resolver_source(&root).unwrap(), root.join(CUSTOM));
         fs::write(root.join(CUSTOM), "invalid administrator config").unwrap();
@@ -170,6 +175,9 @@ mod tests {
         assert!(needs_bridge(guest_resolver(&root).unwrap().as_deref()));
         fs::remove_file(root.join("etc/resolv.conf")).unwrap();
         symlink("../etc/resolv.conf", root.join("etc/resolv.conf")).unwrap();
+        assert!(guest_resolver(&root).is_err());
+        fs::remove_file(root.join("etc/resolv.conf")).unwrap();
+        fs::write(root.join("etc/resolv.conf"), vec![b'x'; 65537]).unwrap();
         assert!(guest_resolver(&root).is_err());
         fs::remove_dir_all(root).unwrap();
     }

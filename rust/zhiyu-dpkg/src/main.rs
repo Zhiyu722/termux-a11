@@ -56,7 +56,7 @@ fn run() -> io::Result<i32> {
         println!("PREFIX={}", prefix.display());
         for name in ["etc/zhiyu/resolv.conf", "etc/zhiyu/network/resolv.conf"] {
             let path = prefix.join(name);
-            match fs::read_to_string(&path) {
+            match network::read_config(&path) {
                 Ok(text) => println!("{}:\n{}", path.display(), text),
                 Err(error) => println!("{}: {}", path.display(), error),
             }

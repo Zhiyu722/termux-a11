@@ -163,3 +163,10 @@ Regression coverage includes a real PRoot + glibc getent lookup against a local
 UDP DNS fixture, missing/stub resolver paths, preservation of custom DNS and
 explicit binds, snapshot refresh, and a Unicode-path Java-to-Rust JNI handoff.
 Tests never depend on an external DNS service or access to chatgpt.com.
+
+The same audit also corrected path relocation to require a real app-prefix
+boundary (so com.termux-other and unrelated directory names are preserved).
+SSL_CERT_DIR is handled as an OpenSSL colon-separated directory list both when
+migrating old prefixes and when removing Android-only directories at the guest
+boundary. A real HTTPS test verifies trust supplied only through such a migrated
+hashed certificate directory; certificate and hostname verification remain on.

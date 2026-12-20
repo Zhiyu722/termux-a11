@@ -6,13 +6,13 @@ pub const GUEST_ENTRY: &str = "/.zhiyu-proot-enter";
 /// Discard host library, trust and terminal database paths, retaining guest
 /// overrides and exact empty values. Applies to direct PRoot calls as well as pd.
 pub fn guest_override(key: &str, value: OsString, prefix: &Path) -> Option<OsString> {
-    if matches!(key, "SSL_CERT_FILE" | "SSL_CERT_DIR" | "CURL_CA_BUNDLE" | "OPENSSL_CONF" | "TERMINFO") {
+    if matches!(key, "SSL_CERT_FILE" | "CURL_CA_BUNDLE" | "OPENSSL_CONF" | "TERMINFO") {
         let path = Path::new(&value);
         return if path.starts_with(prefix) || path.starts_with("/data/data/com.termux/files/usr") {
             None
         } else { Some(value) };
     }
-    if !matches!(key, "LD_LIBRARY_PATH" | "LD_PRELOAD" | "TERMINFO_DIRS") || value.is_empty() { return Some(value); }
+    if !matches!(key, "LD_LIBRARY_PATH" | "LD_PRELOAD" | "TERMINFO_DIRS" | "SSL_CERT_DIR") || value.is_empty() { return Some(value); }
     let host = prefix.as_os_str().as_bytes();
     let old = b"/data/data/com.termux/files/usr";
     let host_path = |part: &[u8]| [host, &old[..]].iter().any(|base|
@@ -136,6 +136,13 @@ mod tests {
         assert_eq!(guest_override("SSL_CERT_FILE", "/guest/ca.pem".into(), prefix), Some("/guest/ca.pem".into()));
         assert_eq!(guest_override("SSL_CERT_DIR", "".into(), prefix), Some("".into()));
         assert_eq!(guest_override("PROOT_TMP_DIR", "/custom/tmp".into(), prefix), Some("/custom/tmp".into()));
+    }
+    #[test]
+    fn separate_host_and_guest_trust_directory_lists() {
+        let prefix = Path::new("/data/data/com.zhiyu.termux/files/usr");
+        assert_eq!(guest_override("SSL_CERT_DIR", "/guest/certs:/data/data/com.zhiyu.termux/files/usr/etc/tls/certs::/data/data/com.termux/files/usr/etc/tls/certs".into(), prefix), Some("/guest/certs:".into()));
+        assert!(guest_override("SSL_CERT_DIR", "/data/data/com.termux/files/usr/etc/tls/certs".into(), prefix).is_none());
+        assert_eq!(guest_override("SSL_CERT_DIR", "".into(), prefix), Some("".into()));
     }
     #[test]
     fn separate_host_and_guest_terminal_databases() {

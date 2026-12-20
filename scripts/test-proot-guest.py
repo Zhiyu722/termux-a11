@@ -111,6 +111,9 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-real-proot-') as temporary:
     assert result.returncode == 0 and result.stdout == 'unset|unset|unset|unset', (result.stdout, result.stderr)
     result = run(tls_command, dict(tls_environment, SSL_CERT_FILE='/guest/ca.pem', SSL_CERT_DIR=''))
     assert result.returncode == 0 and result.stdout == '/guest/ca.pem||unset|unset', (result.stdout, result.stderr)
+    result = run(tls_command, dict(tls_environment,
+        SSL_CERT_DIR='/guest/certs:' + str(prefix / 'etc/tls/certs') + ':/data/data/com.termux/files/usr/etc/tls/certs'))
+    assert result.returncode == 0 and result.stdout == 'unset|/guest/certs|unset|unset', (result.stdout, result.stderr)
     terminal_environment = dict(guest_env, TERM='zhiyu-guest-regression',
         TERMINFO=str(prefix / 'share/terminfo'),
         TERMINFO_DIRS='/data/data/com.termux/files/usr/share/terminfo:' + str(prefix / 'share/terminfo'))

@@ -11,6 +11,13 @@ pub const MANAGED: &[&str] = &[
 ];
 const OLD: &str = "/data/data/com.termux";
 
+fn relocate(value: &str, data: &str) -> String {
+    if value == OLD || value.starts_with(&format!("{OLD}/")) {
+        format!("{data}{}", &value[OLD.len()..])
+    } else { value.to_owned() }
+}
+
+
 pub fn normalize(mut env: BTreeMap<String, String>) -> BTreeMap<String, String> {
     let Some(prefix) = env.get("PREFIX").cloned() else { return env; };
     // Do not inject Android paths into guest distros or failsafe system shells.
@@ -19,9 +26,9 @@ pub fn normalize(mut env: BTreeMap<String, String>) -> BTreeMap<String, String> 
     if !(data.starts_with("/data/data/") || data.starts_with("/data/user/") || data.ends_with("/com.zhiyu.termux")) { return env; }
     let data = data.to_owned();
     let package = data.rsplit('/').next().unwrap_or_default().to_owned();
-    for key in ["HOME", "TMPDIR", "PROOT_TMP_DIR", "PROOT_LOADER", "PROOT_LOADER_32"] {
+    for key in ["HOME", "TMPDIR", "PROOT_TMP_DIR", "PROOT_LOADER", "PROOT_LOADER_32", "TERMUX_APP__CACHE_DIR"] {
         if let Some(value) = env.get_mut(key) {
-            *value = value.replace(OLD, &data);
+            *value = relocate(value, &data);
         }
     }
     let home = env.entry("HOME".into()).or_insert_with(|| format!("{data}/files/home")).clone();
@@ -43,9 +50,9 @@ pub fn normalize(mut env: BTreeMap<String, String>) -> BTreeMap<String, String> 
         ("SSL_CERT_DIR", "etc/tls/certs"), ("CURL_CA_BUNDLE", "etc/tls/cert.pem"),
         ("OPENSSL_CONF", "etc/tls/openssl.cnf")] {
         env.entry(key.into()).and_modify(|value| {
-            if value == OLD || value.starts_with(&format!("{OLD}/")) {
-                *value = format!("{data}{}", &value[OLD.len()..]);
-            }
+            *value = if key == "SSL_CERT_DIR" {
+                value.split(':').map(|part| relocate(part, &data)).collect::<Vec<_>>().join(":")
+            } else { relocate(value, &data) };
         }).or_insert_with(|| format!("{prefix}/{suffix}"));
     }
     // ncurses also retains its compiled-in official app prefix. Normalize each
@@ -64,7 +71,7 @@ pub fn normalize(mut env: BTreeMap<String, String>) -> BTreeMap<String, String> 
     let mut paths = vec![lib.clone()];
     if let Some(old) = env.get("LD_LIBRARY_PATH") {
         for part in old.split(':').filter(|part| !part.is_empty()) {
-            let part = part.replace(OLD, &data);
+            let part = relocate(part, &data);
             if !paths.contains(&part) { paths.push(part); }
         }
     }
@@ -150,6 +157,19 @@ mod tests {
         let mut stale = app();
         stale.insert("TERMINFO".into(), "/data/data/com.termux/files/usr/share/terminfo".into());
         assert_eq!(normalize(stale)["TERMINFO"], defaults["TERMINFO"]);
+    }
+    #[test]
+    fn relocate_only_real_prefix_boundaries_in_library_and_trust_lists() {
+        let mut env = app();
+        env.insert("LD_LIBRARY_PATH".into(), "/data/data/com.termux-other/lib:/custom/data/data/com.termux/files/usr/lib".into());
+        env.insert("HOME".into(), "/custom/data/data/com.termux/files/home".into());
+        env.insert("TERMUX_APP__CACHE_DIR".into(), "/data/data/com.termux/cache".into());
+        env.insert("SSL_CERT_DIR".into(), "/custom/certs:/data/data/com.termux/files/usr/etc/tls/certs::/data/data/com.termux-other/certs".into());
+        let env = normalize(env);
+        assert_eq!(env["HOME"], "/custom/data/data/com.termux/files/home");
+        assert_eq!(env["LD_LIBRARY_PATH"], format!("{}/lib:/data/data/com.termux-other/lib:/custom/data/data/com.termux/files/usr/lib", env["PREFIX"]));
+        assert_eq!(env["SSL_CERT_DIR"], format!("/custom/certs:{}/etc/tls/certs::/data/data/com.termux-other/certs", env["PREFIX"]));
+        assert_eq!(env["TERMUX_APP__CACHE_DIR"], "/data/data/com.zhiyu.termux/cache");
     }
     #[test]
     fn no_android_paths_in_guest_or_failsafe_environment() {
