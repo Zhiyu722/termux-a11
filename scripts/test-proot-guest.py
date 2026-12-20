@@ -48,6 +48,7 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-real-proot-') as temporary:
                 copy_file(token)
     terminfo_source = base / 'guest-terminal.src'
     terminfo_source.write_text('zhiyu-guest-regression|isolated guest terminal,\n am, cols#80, lines#24, clear=\\E[H\\E[2J,\n')
+    (rootfs / 'usr/share/terminfo').mkdir(parents=True, exist_ok=True)
     subprocess.run(['tic', '-x', '-o', str(rootfs / 'usr/share/terminfo'), str(terminfo_source)], check=True)
     (rootfs / 'script').write_text('#!/bin/bash\nprintf "script:%s\\n" "$1"\n')
     (rootfs / 'script').chmod(0o755)
