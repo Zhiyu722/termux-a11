@@ -57,12 +57,15 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-real-proot-') as temporary:
     # No libc.so is copied into the search path, exactly like a Bionic dependency
     # reaching a glibc guest. Keep the isolated guest root free of Android libs.
     guest_env = {'PATH': '/bin:/usr/bin', 'HOME': '/root', 'TERMUX_PREFIX': str(prefix), 'PROOT_TMP_DIR': str(prefix / 'tmp')}
-    proot_args = ['--rootfs=.', '--cwd=/root']
+    # pd binds the Android prefix into the guest. Without this binding the host
+    # library path is unreachable and the poisoning regression cannot reproduce.
+    proot_args = ['--rootfs=.', '--cwd=/root', '--bind=' + str(prefix)]
     copy_file_helper = rootfs / 'bin/static-helper'
     shutil.copy2(helper, copy_file_helper)
     for entry, binding in [('/bin/static-helper', []), ('/.static-helper', ['--bind=' + str(helper) + ':/.static-helper'])]:
         probe = subprocess.run([real_proot, *proot_args, *binding, entry, '--', '/bin/bash', '--noprofile', '--norc', '-c', 'exit 37'], cwd=rootfs, env=guest_env, text=True, capture_output=True)
         print('Native static loader probe:', entry, probe.returncode, probe.stdout, probe.stderr, flush=True)
+        assert probe.returncode == 37, ('native static loader failed', entry, probe.returncode, probe.stderr)
     baseline = subprocess.run([real_proot, *proot_args, '/bin/bash', '--noprofile', '--norc', '-c', 'exit 0'],
         cwd=rootfs, env=dict(guest_env, LD_LIBRARY_PATH=str(prefix / 'lib')), text=True, capture_output=True)
     assert baseline.returncode != 0 and 'libc.so' in baseline.stderr, (baseline.returncode, baseline.stderr)
