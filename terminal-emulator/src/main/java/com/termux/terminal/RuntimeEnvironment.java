@@ -4,5 +4,6 @@ package com.termux.terminal;
 public final class RuntimeEnvironment {
     private RuntimeEnvironment() {}
     static { System.loadLibrary("termux"); }
+    public static native boolean updateDns(String prefix, String[] addresses);
     public static native String[] normalize(String[] environment);
 }

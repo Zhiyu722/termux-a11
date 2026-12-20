@@ -96,6 +96,7 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
         }
 
         if (!isFailSafe) {
+            TermuxNetworkEnvironment.start(currentPackageContext);
             environment.put("TERMUX_APP__CACHE_DIR", currentPackageContext.getCacheDir().getAbsolutePath());
             String[] entries = new String[environment.size()];
             int index = 0;

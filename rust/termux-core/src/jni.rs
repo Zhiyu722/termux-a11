@@ -372,3 +372,14 @@ pub unsafe extern "system" fn Java_com_termux_terminal_RuntimeEnvironment_normal
     }
     output
 }
+
+/// Android supplies LinkProperties only; validation and persistence live in Rust.
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_termux_terminal_RuntimeEnvironment_updateDns(
+    env: *mut JNIEnv, _: jclass, prefix: jstring, addresses: jobjectArray,
+) -> jboolean {
+    let e = Env(env);
+    let (Some(prefix), Some(addresses)) = (e.string(prefix), e.strings(addresses)) else { return 0; };
+    let addresses: Vec<_> = addresses.into_iter().map(|value| value.to_string_lossy().into_owned()).collect();
+    crate::network::save_android_dns(std::path::Path::new(&prefix), &addresses).is_ok() as jboolean
+}

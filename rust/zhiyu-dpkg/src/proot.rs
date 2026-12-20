@@ -50,8 +50,8 @@ pub fn guest_start(args: &[OsString]) -> Option<usize> {
 
 /// A rootless fakeroot invocation still runs Android host executables.
 /// Follow the last root option and skip values of unrelated options.
-pub fn has_guest_root(args: &[OsString]) -> bool {
-    let Some(end) = guest_start(args) else { return false; };
+pub fn guest_root(args: &[OsString]) -> Option<&std::ffi::OsStr> {
+    let end = guest_start(args)?;
     let mut root = None;
     let mut i = 0;
     while i < end {
@@ -64,7 +64,32 @@ pub fn has_guest_root(args: &[OsString]) -> bool {
             }
         }
     }
-    root.is_some_and(|path| Path::new(path) != Path::new("/"))
+    root.filter(|path| Path::new(path) != Path::new("/"))
+}
+
+pub fn has_guest_root(args: &[OsString]) -> bool { guest_root(args).is_some() }
+
+/// An explicit guest /etc or resolver bind belongs to the caller.
+pub fn resolver_is_bound(args: &[OsString]) -> bool {
+    let Some(end) = guest_start(args) else { return true; };
+    let mut i = 0;
+    while i < end {
+        let value = args[i].to_str().unwrap_or("");
+        let binding = if value == "-b" || value == "-m" {
+            i += 1;
+            args.get(i).and_then(|v| v.to_str())
+        } else { value.strip_prefix("--bind=").or_else(|| value.strip_prefix("--mount=")) };
+        if let Some(binding) = binding {
+            let target = binding.split_once(':').map_or(binding, |(_, target)| target)
+                .trim_end_matches('!').trim_end_matches('/');
+            if target.is_empty() || target == "/etc" || target == "/etc/resolv.conf" { return true; }
+        }
+        // Skip the value of every other option as well: an option-looking cwd
+        // must never be mistaken for a user resolver binding.
+        if matches!(value, "-r" | "-R" | "-S" | "-q" | "-w" | "-v" | "-k" | "-i") { i += 1; }
+        i += 1;
+    }
+    false
 }
 
 pub fn arguments(args: &[OsString], helper: &Path, original: &[(OsString, OsString)]) -> Option<Vec<OsString>> {
@@ -122,6 +147,17 @@ mod tests {
         assert_eq!(guest_override("TERMINFO_DIRS", "/guest/db:/data/data/com.termux/files/usr/share/terminfo::/data/data/com.zhiyu.termux/files/usr/share/terminfo".into(), prefix), Some("/guest/db:".into()));
         assert_eq!(guest_override("TERMINFO_DIRS", "".into(), prefix), Some("".into()));
         assert_eq!(guest_override("TERMINFO", "".into(), prefix), Some("".into()));
+    }
+    #[test]
+    fn preserve_user_resolver_bindings_and_last_root() {
+        for args in [a(&["-r", "/guest", "-b", "/custom:/etc/resolv.conf", "/bin/sh"]),
+            a(&["--rootfs=/guest", "--bind=/custom:/etc/", "/bin/sh"]),
+            a(&["-r", "/guest", "--mount=/etc/resolv.conf", "/bin/sh"])] {
+            assert!(resolver_is_bound(&args));
+        }
+        assert!(!resolver_is_bound(&a(&["-r", "/guest", "-w", "--bind=/custom:/etc", "/bin/sh"])));
+        assert!(has_guest_root(&a(&["-r", "/", "--rootfs=.", "/bin/sh"])));
+        assert!(!has_guest_root(&a(&["--rootfs=/guest", "-r", "/", "/bin/sh"])));
     }
     #[test]
     fn handle_pd_options_and_separated_option_values() {

@@ -4,6 +4,8 @@ mod jni;
 mod keys;
 #[path = "../../runtime_environment.rs"]
 mod runtime_environment;
+#[path = "../../network.rs"]
+mod network;
 mod pty;
 mod transport;
 mod width;

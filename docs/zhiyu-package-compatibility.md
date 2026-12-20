@@ -131,3 +131,35 @@ The static PRoot boundary removes host database paths before a separate guest
 starts, preserves guest paths and empty values, and retains host settings for
 rootless PRoot. CI reproduces missing terminfo with a unique compiled terminal
 entry and runs real clear commands both outside and inside a Linux guest.
+
+### PRoot DNS and network diagnosis
+
+PRoot-Distro 5.11.0 writes Google DNS (8.8.8.8 and 8.8.4.4) at container
+installation. That resolver file is independent of Android's active network.
+The Android API bridge now observes the active network's LinkProperties (including
+network switches). Rust validates, deduplicates and atomically saves at most three
+addresses to `$PREFIX/etc/zhiyu/network/resolv.conf`. No public DNS is substituted
+when Android cannot provide a usable address. Android 5 has no active-network API
+and retains its existing behavior.
+
+At the final PRoot invocation, Rust binds this file onto `/etc/resolv.conf` only
+for a separate root whose resolver is missing, empty, a systemd 127.0.0.53/.54
+stub, or exactly the two upstream Google defaults without extra directives.
+Image symlinks are resolved with guest semantics. The image is never modified.
+Custom guest resolvers, explicit /etc or resolver binds, unreadable/oversized files
+and rootless host commands are preserved. `$PREFIX/etc/zhiyu/resolv.conf` allows an
+explicit bridge resolver override; invalid explicit files do not silently fall
+back to the Android snapshot. Custom guests with their own DNS are not opted in.
+
+`$PREFIX/libexec/zhiyu-dpkg --zhiyu-network-report` prints the app resolver snapshot
+and the presence of core TLS, library and terminal files without credentials.
+It does not claim that a domain is reachable. DNS resolution, TCP connectivity,
+TLS verification, and access restrictions are separate failure stages. In
+particular, inheriting Android DNS does not supply a VPN/proxy or bypass a network's
+access restrictions. Host Bionic library paths must not be exported into Ubuntu
+as a workaround for a missing Ubuntu command.
+
+Regression coverage includes a real PRoot + glibc getent lookup against a local
+UDP DNS fixture, missing/stub resolver paths, preservation of custom DNS and
+explicit binds, snapshot refresh, and a Unicode-path Java-to-Rust JNI handoff.
+Tests never depend on an external DNS service or access to chatgpt.com.

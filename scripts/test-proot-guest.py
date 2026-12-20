@@ -5,6 +5,7 @@ A deliberately incompatible libtinfo.so.6 reproduces the user's libc.so error.
 All files and package installation targets are isolated under TemporaryDirectory.
 """
 import os
+import runpy
 from pathlib import Path
 import shutil
 import subprocess
@@ -77,7 +78,7 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-real-proot-') as temporary:
     subprocess.run([str(wrapper), '--zhiyu-repair-runtime'], env=guest_env, check=True)
     def run(command, environment=None):
         return subprocess.run([str(prefix / 'bin/proot'), *proot_args, *command], cwd=rootfs,
-            env=environment or guest_env, text=True, capture_output=True)
+            env=environment or guest_env, text=True, capture_output=True, timeout=30)
     for _ in range(3):
         result = run(['/bin/bash', '--noprofile', '--norc', '-c',
             'printf "guest:%s|%s|%s\\n" "${LD_LIBRARY_PATH-unset}" "${LD_PRELOAD-unset}" "$HOME"; exit 37'])
@@ -130,6 +131,7 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-real-proot-') as temporary:
     assert result.returncode in (-15, 143), (result.returncode, result.stderr)
     result = run(['/missing-command'])
     assert result.returncode == 127, (result.returncode, result.stderr)
+    runpy.run_path('scripts/proot-network-fixture.py', init_globals=locals().copy())
     # Fakeroot without a separate root runs host executables and must retain
     # their private library path, even though Linux containers must discard it.
     for options in [['-0'], ['--rootfs=/', '-0']]:

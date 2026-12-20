@@ -2,6 +2,8 @@
 #[path = "../../runtime_environment.rs"]
 mod runtime_environment;
 mod compatibility;
+#[path = "../../network.rs"]
+mod network;
 mod proot;
 use std::os::unix::process::CommandExt;
 use std::env;
@@ -45,6 +47,38 @@ fn run() -> io::Result<i32> {
     let prefix = env::var_os("TERMUX_PREFIX")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/data/data/com.zhiyu.termux/files/usr"));
+    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--zhiyu-network-snapshot")) {
+        let addresses: Vec<String> = env::args().skip(2).collect();
+        network::save_android_dns(&prefix, &addresses)?;
+        return Ok(0);
+    }
+    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--zhiyu-network-report")) {
+        println!("PREFIX={}", prefix.display());
+        for name in ["etc/zhiyu/resolv.conf", "etc/zhiyu/network/resolv.conf"] {
+            let path = prefix.join(name);
+            match fs::read_to_string(&path) {
+                Ok(text) => println!("{}:\n{}", path.display(), text),
+                Err(error) => println!("{}: {}", path.display(), error),
+            }
+        }
+        for (directory, nested) in [("var/lib/proot-distro/containers", true), ("var/lib/proot-distro/installed-rootfs", false)] {
+            if let Ok(containers) = fs::read_dir(prefix.join(directory)) {
+                for entry in containers.take(32).flatten() {
+                    let root = if nested { entry.path().join("rootfs") } else { entry.path() };
+                    if !root.is_dir() { continue; }
+                    let resolver = network::guest_resolver(&root);
+                    println!("container {:?}: {}", entry.file_name(), match resolver {
+                        Ok(text) => format!("bridge eligible={}\n{}", network::needs_bridge(text.as_deref()), text.unwrap_or_else(|| "[resolver missing]".into())),
+                        Err(error) => error.to_string(),
+                    });
+                }
+            }
+        }
+        for name in ["etc/tls/cert.pem", "lib/libz.so.1", "lib/libandroid-support.so", "share/terminfo/x/xterm-256color"] {
+            println!("{}: {}", name, if prefix.join(name).is_file() { "present" } else { "missing" });
+        }
+        return Ok(0);
+    }
     if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--zhiyu-audit-prefix")) {
         // Limit the inventory to package runtime directories: never walk home, tmp or distro rootfses.
         let mut count = 0;
@@ -96,7 +130,18 @@ fn run() -> io::Result<i32> {
                 } else { Some(value) })
                     .map(|value| (OsString::from(key), value))).collect();
             let guest_args = proot::arguments(&args, &helper, &original);
-            if let Some(args) = guest_args {
+            if let Some(mut args) = guest_args {
+                if !proot::resolver_is_bound(&args) {
+                    if let (Some(root), Some(source)) = (proot::guest_root(&args), network::resolver_source(&prefix)) {
+                        // Reading the image is conservative: permission errors, loops,
+                        // custom DNS and explicit binds never trigger an override.
+                        if network::guest_resolver(Path::new(root)).ok()
+                            .is_some_and(|text| network::needs_bridge(text.as_deref())) {
+                            let index = proot::guest_start(&args).unwrap();
+                            args.insert(index, format!("--bind={}:{}", source.display(), "/etc/resolv.conf").into());
+                        }
+                    }
+                }
                 if !helper.is_file() {
                     return Err(io::Error::new(io::ErrorKind::NotFound,
                         "static guest entry missing; reopen the updated app to restore its runtime"));
