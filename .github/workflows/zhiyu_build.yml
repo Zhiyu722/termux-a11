@@ -102,10 +102,17 @@ jobs:
             rust/zhiyu-guest-enter/target
           key: rust-core-${{ runner.os }}-1.85.1-${{ hashFiles('rust/termux-core/Cargo.lock', 'rust/termux-core/Cargo.toml', 'rust/termux-core/src/**', 'rust/runtime_environment.rs', 'rust/zhiyu-dpkg/Cargo.lock', 'rust/zhiyu-dpkg/Cargo.toml', 'rust/zhiyu-dpkg/src/**', 'rust/zhiyu-guest-enter/Cargo.lock', 'rust/zhiyu-guest-enter/Cargo.toml', 'rust/zhiyu-guest-enter/src/**') }}
           restore-keys: rust-core-${{ runner.os }}-1.85.1-
+      - uses: actions/checkout@v4
+        with:
+          repository: termux/proot
+          ref: 313522956f1b189a231ae26e06b345c323eb8f44
+          path: proot-ci
+          persist-credentials: false
       - name: Install real container regression tool
         run: |
           sudo apt-get update -qq
-          sudo apt-get install --no-install-recommends -y proot
+          sudo apt-get install --no-install-recommends -y libtalloc-dev
+          make -C proot-ci/src -j2 proot
       - name: Test Rust process core
         run: |
           cargo test --locked --manifest-path rust/termux-core/Cargo.toml -- --test-threads=1
@@ -116,7 +123,7 @@ jobs:
           python3 scripts/test-runtime-environment.py
           cargo test --locked --manifest-path rust/zhiyu-guest-enter/Cargo.toml
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C relocation-model=static" cargo build --locked --manifest-path rust/zhiyu-guest-enter/Cargo.toml --release --target x86_64-unknown-linux-musl
-          python3 scripts/test-proot-guest.py
+          ZHIYU_TEST_PROOT_PATH="$PWD/proot-ci/src/proot" python3 scripts/test-proot-guest.py
           cargo build --locked --manifest-path rust/termux-core/Cargo.toml
           cc -Wall -Wextra -Werror -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
             terminal-emulator/src/test/native/wait-for-test.c -Lrust/termux-core/target/debug \

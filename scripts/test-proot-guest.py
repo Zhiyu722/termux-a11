@@ -12,10 +12,11 @@ import tempfile
 
 wrapper = Path('rust/zhiyu-dpkg/target/debug/zhiyu-dpkg').resolve()
 helper = Path('rust/zhiyu-guest-enter/target/x86_64-unknown-linux-musl/release/zhiyu-guest-enter').resolve()
-real_proot = shutil.which('proot')
+real_proot = os.environ.get('ZHIYU_TEST_PROOT_PATH') or shutil.which('proot')
 assert real_proot, 'Install the CI proot regression tool'
 headers = subprocess.check_output(['readelf', '-lW', str(helper)], text=True)
 print(subprocess.check_output(['readelf', '-h', str(helper)], text=True))
+print(headers)
 self_test = subprocess.run([str(helper), '--', '/bin/bash', '--noprofile', '--norc', '-c', 'exit 37'], env={'PATH': '/bin:/usr/bin'})
 assert self_test.returncode == 37, ('static entry failed outside PRoot', self_test.returncode)
 assert 'INTERP' not in headers, 'Guest entry must have no dynamic interpreter'
@@ -57,6 +58,11 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-real-proot-') as temporary:
     # reaching a glibc guest. Keep the isolated guest root free of Android libs.
     guest_env = {'PATH': '/bin:/usr/bin', 'HOME': '/root', 'TERMUX_PREFIX': str(prefix), 'PROOT_TMP_DIR': str(prefix / 'tmp')}
     proot_args = ['--rootfs=.', '--cwd=/root']
+    copy_file_helper = rootfs / 'bin/static-helper'
+    shutil.copy2(helper, copy_file_helper)
+    for entry, binding in [('/bin/static-helper', []), ('/.static-helper', ['--bind=' + str(helper) + ':/.static-helper'])]:
+        probe = subprocess.run([real_proot, *proot_args, *binding, entry, '--', '/bin/bash', '--noprofile', '--norc', '-c', 'exit 37'], cwd=rootfs, env=guest_env, text=True, capture_output=True)
+        print('Native static loader probe:', entry, probe.returncode, probe.stdout, probe.stderr, flush=True)
     baseline = subprocess.run([real_proot, *proot_args, '/bin/bash', '--noprofile', '--norc', '-c', 'exit 0'],
         cwd=rootfs, env=dict(guest_env, LD_LIBRARY_PATH=str(prefix / 'lib')), text=True, capture_output=True)
     assert baseline.returncode != 0 and 'libc.so' in baseline.stderr, (baseline.returncode, baseline.stderr)

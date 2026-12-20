@@ -94,7 +94,7 @@ CI tests the shared environment policy and shell quoting, clean PRoot dispatch
 without HOME/PREFIX, repeat/interrupted migration, actual dpkg archive installs
 and upgrades including PRoot entry/backend ownership, APT's seven-package
 recursive transactions and self-upgrades, and all packaged JNI exports.
-A real Linux PRoot test creates an isolated rootfs with Bash and glibc and
+A real Linux PRoot test, built from the pinned Termux PRoot source release, creates an isolated rootfs with Bash and glibc and
 reproduces the original missing libc.so error using a deliberately incompatible
 host libtinfo. The same test then requires successful Bash and shebang script
 execution through the Rust boundary, exact argument and exit-code preservation,
