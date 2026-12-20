@@ -28,7 +28,7 @@ resize = library.zhiyu_set_pty_window_size
 resize.argtypes = [ctypes.c_int] * 5
 
 
-def run_lifecycle(program, arguments, environment, cwd, label):
+def run_lifecycle(program, arguments, environment, cwd, label, *, job_control=True):
     def array(items):
         return (ctypes.c_char_p * (len(items) + 1))(*[os.fsencode(x) for x in items], None)
     pid = ctypes.c_int()
@@ -84,22 +84,24 @@ def run_lifecycle(program, arguments, environment, cwd, label):
             assert os.tcgetpgrp(fd) == original_group
             rows, cols, _, _ = struct.unpack('HHHH', fcntl.ioctl(fd, 0x5413, b'\0' * 8))
             assert (rows, cols) == (35 + index, 100 + index)
-        # Stop a foreground job: interactive Bash must stay alive and allow fg.
-        send("/bin/bash -c 'kill -STOP $$; printf \"\\nJOB_RESUMED\\n\"'\n")
-        deadline = time.monotonic() + 8
-        while time.monotonic() < deadline:
-            if select.select([fd], [], [], 0.2)[0]: output.extend(os.read(fd, 65536))
-            if b'Stopped' in output: break
-        else: raise AssertionError((label, 'job did not stop', bytes(output)))
-        assert not exited.is_set(), (label, 'outer shell exited on stopped job', result)
-        output.clear()
-        send('jobs -l; fg\n')
-        read_until(b'JOB_RESUMED')
+        if job_control:
+            # Stop a foreground job: interactive Bash must stay alive and allow fg.
+            send("/bin/bash -c 'kill -STOP $$; printf \"\\nJOB_RESUMED\\n\"'\n")
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                if select.select([fd], [], [], 0.2)[0]: output.extend(os.read(fd, 65536))
+                if b'Stopped' in output: break
+            else: raise AssertionError((label, 'job did not stop', bytes(output)))
+            assert not exited.is_set(), (label, 'outer shell exited on stopped job', result)
+            output.clear()
+            send('jobs -l; fg\n')
+            read_until(b'JOB_RESUMED')
         # 147 can also be a REAL exit code. It must not become an eternal wait.
         send('exit 147\n')
         assert exited.wait(8), (label, 'actual exit not reported')
         assert result == [147], (label, result)
-        print(f'PASS: {label}: SIGSTOP/SIGCONT x3, same PID/PTY, queued input, resize, stopped job/fg, actual exit 147', flush=True)
+        jobs = ', stopped job/fg' if job_control else ''
+        print(f'PASS: {label}: SIGSTOP/SIGCONT x3, same PID/PTY, queued input, resize{jobs}, actual exit 147', flush=True)
     finally:
         if not exited.is_set():
             try: os.killpg(pid.value, signal.SIGCONT)

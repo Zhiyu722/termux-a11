@@ -201,10 +201,14 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-real-proot-') as temporary:
     print('PASS: real PRoot repeated login profiles cannot reintroduce generated Android PATH; linked targets preserved')
     print('PASS: real PRoot prevents Android command fallback, supports native guest tools and host-only PATH repair')
     runpy.run_path('scripts/proot-network-fixture.py', init_globals=locals().copy())
+    # Freeze the complete tracer/session group here. Native Bash tests fg as well.
+    # PRoot's legacy ptrace group-stop handling auto-resumes individual guest jobs;
+    # retain the failing upstream probe with ZHIYU_TEST_PROOT_JOB_CONTROL=1.
     lifecycle = runpy.run_path('scripts/test-session-lifecycle.py')
     lifecycle['run_lifecycle'](str(prefix / 'bin/proot'),
         [*proot_args, '--bind=/dev', '--bind=/proc', '--kill-on-exit', '/bin/bash', '--noprofile', '--norc', '-i'],
-        dict(guest_env, PS1='guest> '), str(rootfs), 'wrapper + native PRoot + static guest entry + Bash')
+        dict(guest_env, PS1='guest> '), str(rootfs), 'wrapper + native PRoot + static guest entry + Bash',
+        job_control=os.environ.get('ZHIYU_TEST_PROOT_JOB_CONTROL') == '1')
     # Fakeroot without a separate root runs host executables and must retain
     # their private library path, even though Linux containers must discard it.
     for options in [['-0'], ['--rootfs=/', '-0']]:
