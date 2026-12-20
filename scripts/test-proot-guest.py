@@ -67,7 +67,7 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-real-proot-') as temporary:
         print('Native static loader probe:', entry, probe.returncode, probe.stdout, probe.stderr, flush=True)
         assert probe.returncode == 37, ('native static loader failed', entry, probe.returncode, probe.stderr)
     baseline = subprocess.run([real_proot, *proot_args, '/bin/bash', '--noprofile', '--norc', '-c', 'exit 0'],
-        cwd=rootfs, env=dict(guest_env, LD_LIBRARY_PATH=str(prefix / 'lib')), text=True, capture_output=True)
+        cwd=rootfs, env=dict(guest_env, LD_LIBRARY_PATH=str(prefix / 'lib'), SSL_CERT_FILE=str(prefix / 'etc/tls/cert.pem')), text=True, capture_output=True)
     assert baseline.returncode != 0 and 'libc.so' in baseline.stderr, (baseline.returncode, baseline.stderr)
     print('Reproduced original error:', baseline.stderr.strip())
     subprocess.run([str(wrapper), '--zhiyu-repair-runtime'], env=guest_env, check=True)
@@ -94,6 +94,18 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-real-proot-') as temporary:
             dict(guest_env, LD_LIBRARY_PATH=path, LD_PRELOAD=str(prefix / 'lib/libtermux-exec.so')))
         expected = '/guest/custom path' if ':' in path else 'unset'
         assert result.returncode == 0 and result.stdout == expected, (result.stdout, result.stderr)
+    # Host trust/configuration paths must not change Linux guest TLS behavior.
+    tls_environment = dict(guest_env,
+        SSL_CERT_FILE=str(prefix / 'etc/tls/cert.pem'),
+        SSL_CERT_DIR=str(prefix / 'etc/tls/certs'),
+        CURL_CA_BUNDLE=str(prefix / 'etc/tls/cert.pem'),
+        OPENSSL_CONF='/data/data/com.termux/files/usr/etc/tls/openssl.cnf')
+    tls_command = ['/bin/bash', '--noprofile', '--norc', '-c',
+        'printf "%s|%s|%s|%s" "${SSL_CERT_FILE-unset}" "${SSL_CERT_DIR-unset}" "${CURL_CA_BUNDLE-unset}" "${OPENSSL_CONF-unset}"']
+    result = run(tls_command, tls_environment)
+    assert result.returncode == 0 and result.stdout == 'unset|unset|unset|unset', (result.stdout, result.stderr)
+    result = run(tls_command, dict(tls_environment, SSL_CERT_FILE='/guest/ca.pem', SSL_CERT_DIR=''))
+    assert result.returncode == 0 and result.stdout == '/guest/ca.pem||unset|unset', (result.stdout, result.stderr)
     result = run(['/script', 'space and $literal'])
     assert result.returncode == 0 and result.stdout == 'script:space and $literal\n', (result.stdout, result.stderr)
     result = run(['bash', '--noprofile', '--norc', '-c', 'printf "%s" "$LD_LIBRARY_PATH"'], dict(guest_env, LD_LIBRARY_PATH='/guest/custom path'))
@@ -106,9 +118,10 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-real-proot-') as temporary:
     # their private library path, even though Linux containers must discard it.
     for options in [['-0'], ['--rootfs=/', '-0']]:
         result = subprocess.run([str(prefix / 'bin/proot'), *options, '/usr/bin/env'],
-            cwd=rootfs, env=dict(guest_env, LD_LIBRARY_PATH=str(prefix / 'lib')),
+            cwd=rootfs, env=dict(guest_env, LD_LIBRARY_PATH=str(prefix / 'lib'), SSL_CERT_FILE=str(prefix / 'etc/tls/cert.pem')),
             text=True, capture_output=True)
         assert result.returncode == 0 and ('LD_LIBRARY_PATH=' + str(prefix / 'lib')) in result.stdout.splitlines(), (result.returncode, result.stdout, result.stderr)
+        assert ('SSL_CERT_FILE=' + str(prefix / 'etc/tls/cert.pem')) in result.stdout.splitlines(), result.stdout
     # Restoration after another app update must preserve the original native PRoot.
     native = (prefix / 'bin/.zhiyu-proot-native').read_bytes()
     subprocess.run([str(wrapper), '--zhiyu-repair-runtime'], env=guest_env, check=True)

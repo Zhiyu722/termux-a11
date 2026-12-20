@@ -2,6 +2,7 @@
 """Reject optional dpkg tools that make the app bootstrap inconsistent."""
 
 import re
+import ssl
 import sys
 from pathlib import Path
 from zipfile import ZipFile
@@ -10,6 +11,17 @@ from zipfile import ZipFile
 def check_bootstrap(path: Path) -> None:
     with ZipFile(path) as archive:
         status = archive.read("var/lib/dpkg/status").decode("utf-8")
+        # Fresh installs must carry a usable trust store before pkg/pd networking.
+        trust = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        # Certificate comments include Unicode CA names; OpenSSL's cadata API
+        # expects ASCII PEM blocks, while a normal cafile accepts those comments.
+        pem = b"\n".join(re.findall(rb"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----",
+                                   archive.read("etc/tls/cert.pem"), re.S))
+        trust.load_verify_locations(cadata=pem.decode("ascii"))
+        if not trust.cert_store_stats()["x509_ca"]:
+            raise ValueError("Bootstrap CA bundle contains no trust anchors")
+        if not archive.read("etc/tls/openssl.cnf"):
+            raise ValueError("Bootstrap OpenSSL configuration is empty")
         stale_literals = (
             b"/data/data/com.termux",
             b'"com.termux.app.reload_style"',

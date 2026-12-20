@@ -121,6 +121,7 @@ jobs:
           sudo python3 scripts/test-dpkg-upgrade.py
           sudo python3 scripts/test-apt-upgrade.py
           python3 scripts/test-runtime-environment.py
+          python3 scripts/test-tls-environment.py
           cargo test --locked --manifest-path rust/zhiyu-guest-enter/Cargo.toml
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C relocation-model=static" cargo build --locked --manifest-path rust/zhiyu-guest-enter/Cargo.toml --release --target x86_64-unknown-linux-musl
           ZHIYU_TEST_PROOT_PATH="$PWD/proot-ci/src/proot" python3 scripts/test-proot-guest.py

@@ -6,6 +6,7 @@ pub const MANAGED: &[&str] = &[
     "PREFIX", "HOME", "TMPDIR", "LD_LIBRARY_PATH", "TERMUX__PREFIX", "TERMUX__HOME",
     "TERMUX_APP__PACKAGE_NAME", "TERMUX_APP__DATA_DIR", "TERMUX_APP__FILES_DIR",
     "TERMUX_APP__CACHE_DIR", "PROOT_TMP_DIR", "PROOT_LOADER", "PROOT_LOADER_32",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE", "OPENSSL_CONF",
 ];
 const OLD: &str = "/data/data/com.termux";
 
@@ -34,6 +35,18 @@ pub fn normalize(mut env: BTreeMap<String, String>) -> BTreeMap<String, String> 
     env.entry("PROOT_TMP_DIR".into()).or_insert(tmp);
     env.entry("PROOT_LOADER".into()).or_insert_with(|| format!("{prefix}/libexec/proot/loader"));
     env.entry("PROOT_LOADER_32".into()).or_insert_with(|| format!("{prefix}/libexec/proot/loader32"));
+    // Official OpenSSL builds retain their compiled-in official app paths.
+    // Explicit paths work for migrated Python/urllib and native TLS consumers.
+    // Preserve custom trust configuration; only relocate the old app prefix.
+    for (key, suffix) in [("SSL_CERT_FILE", "etc/tls/cert.pem"),
+        ("SSL_CERT_DIR", "etc/tls/certs"), ("CURL_CA_BUNDLE", "etc/tls/cert.pem"),
+        ("OPENSSL_CONF", "etc/tls/openssl.cnf")] {
+        env.entry(key.into()).and_modify(|value| {
+            if value == OLD || value.starts_with(&format!("{OLD}/")) {
+                *value = format!("{data}{}", &value[OLD.len()..]);
+            }
+        }).or_insert_with(|| format!("{prefix}/{suffix}"));
+    }
     let lib = format!("{prefix}/lib");
     let mut paths = vec![lib.clone()];
     if let Some(old) = env.get("LD_LIBRARY_PATH") {
@@ -84,6 +97,21 @@ mod tests {
         assert_eq!(env["PROOT_TMP_DIR"], "/custom/tmp");
         assert_eq!(env["TERMUX_APP__CACHE_DIR"], "/data/user/0/com.zhiyu.termux/cache");
         assert_eq!(env["LD_LIBRARY_PATH"], format!("{}/lib:/system/lib64", env["PREFIX"]));
+    }
+    #[test]
+    fn trust_paths_follow_private_prefix_without_overriding_custom_trust() {
+        let defaults = normalize(app());
+        assert_eq!(defaults["SSL_CERT_FILE"], format!("{}/etc/tls/cert.pem", defaults["PREFIX"]));
+        assert_eq!(defaults["CURL_CA_BUNDLE"], defaults["SSL_CERT_FILE"]);
+        let mut env = app();
+        env.insert("SSL_CERT_FILE".into(), "/custom/ca.pem".into());
+        env.insert("SSL_CERT_DIR".into(), "".into());
+        env.insert("OPENSSL_CONF".into(), "/data/data/com.termux/files/usr/etc/tls/openssl.cnf".into());
+        let env = normalize(env);
+        assert_eq!(env["SSL_CERT_FILE"], "/custom/ca.pem");
+        assert_eq!(env["SSL_CERT_DIR"], "");
+        assert_eq!(env["OPENSSL_CONF"], format!("{}/etc/tls/openssl.cnf", env["PREFIX"]));
+        assert_eq!(normalize(env.clone()), env);
     }
     #[test]
     fn no_android_paths_in_guest_or_failsafe_environment() {

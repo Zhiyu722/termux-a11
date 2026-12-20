@@ -11,7 +11,17 @@ repository and dependency set built from source for the new prefix.
 Android's session/background-command environment bridge, package-manager child
 processes, and the login-profile exporter. It provides the legacy HOME/PREFIX
 and modern TERMUX__HOME/TERMUX__PREFIX aliases, actual app identity/directories,
-a private library search path, and host PRoot temporary/loader overrides.
+a private library search path, host PRoot temporary/loader overrides, and explicit
+OpenSSL/Python/curl trust paths. SSL_CERT_FILE and CURL_CA_BUNDLE default to the
+bootstrap's etc/tls/cert.pem; SSL_CERT_DIR and OPENSSL_CONF use the same private
+TLS directory. Existing custom trust settings (including empty values) remain
+unchanged, while settings under the old official app prefix are relocated.
+Certificate and hostname verification remain enabled. The bootstrap checker
+requires parseable CA trust anchors and OpenSSL configuration on fresh installs.
+An offline HTTPS regression exercises the actual Rust exports with Python urllib:
+private and custom trust succeed; an untrusted CA and wrong hostname are rejected.
+This repairs default trust-path lookup, not network interception, incorrect device
+time, or arbitrary third-party applications with their own trust implementations.
 Android supplies its actual cache directory to avoid assuming `/data/data` is
 always the spelling used by the framework. Existing PID/version metadata is
 retained. Failsafe shells skip this policy.
@@ -77,6 +87,9 @@ entry at `/.zhiyu-proot-enter`. This entry restores the caller's guest
 LD_LIBRARY_PATH, LD_PRELOAD and PRoot loader/temp variables (including unset and
 empty values), then directly execs the original command. It has no ELF dynamic
 interpreter and runs before Bash, env or their shared libraries are loaded.
+Host TLS trust/configuration paths are likewise removed before entering a
+separate guest root, so Ubuntu uses its own trust store; explicit guest paths and
+empty values are preserved. The real PRoot regression covers both cases.
 Rootless `proot -0` and an explicit `--rootfs=/` preserve the original host
 library settings, because their commands still run in the host filesystem.
 

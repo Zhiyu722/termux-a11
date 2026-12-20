@@ -2,7 +2,7 @@
 //! Must be linked with musl/crt-static: a dynamically linked cleaner can fail before main.
 use std::{env, ffi::{OsStr, OsString}, io, os::unix::process::CommandExt, process::Command};
 
-const HOST_OVERRIDES: &[&str] = &["LD_LIBRARY_PATH", "LD_PRELOAD", "PROOT_TMP_DIR", "PROOT_LOADER", "PROOT_LOADER_32"];
+const HOST_OVERRIDES: &[&str] = &["LD_LIBRARY_PATH", "LD_PRELOAD", "PROOT_TMP_DIR", "PROOT_LOADER", "PROOT_LOADER_32", "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE", "OPENSSL_CONF"];
 fn command(args: impl IntoIterator<Item = OsString>) -> io::Result<Command> {
     let mut args = args.into_iter();
     let mut restored = Vec::new();
@@ -47,12 +47,19 @@ mod tests {
         assert_eq!(cmd.get_args().collect::<Vec<_>>(), args(&["-c", "printf '%s' 'with spaces'"]));
         assert!(cmd.get_envs().any(|(k,v)| k == "LD_LIBRARY_PATH" && v.is_none()));
         assert!(cmd.get_envs().any(|(k,v)| k == "LD_PRELOAD" && v.is_none()));
+        assert!(cmd.get_envs().any(|(k,v)| k == "SSL_CERT_FILE" && v.is_none()));
     }
     #[test]
     fn preserve_explicit_guest_overrides_even_empty_or_option_like() {
         let cmd = command(args(&["--restore", "LD_LIBRARY_PATH", "--guest path", "--restore", "LD_PRELOAD", "", "--", "guest-program"])).unwrap();
         assert!(cmd.get_envs().any(|(k,v)| k == "LD_LIBRARY_PATH" && v == Some(OsStr::new("--guest path"))));
         assert!(cmd.get_envs().any(|(k,v)| k == "LD_PRELOAD" && v == Some(OsStr::new(""))));
+    }
+    #[test]
+    fn preserve_explicit_guest_trust_configuration() {
+        let cmd = command(args(&["--restore", "SSL_CERT_FILE", "/guest/ca.pem", "--restore", "SSL_CERT_DIR", "", "--", "guest-program"])).unwrap();
+        assert!(cmd.get_envs().any(|(k,v)| k == "SSL_CERT_FILE" && v == Some(OsStr::new("/guest/ca.pem"))));
+        assert!(cmd.get_envs().any(|(k,v)| k == "SSL_CERT_DIR" && v == Some(OsStr::new(""))));
     }
     #[test]
     fn reject_incomplete_launches() {
