@@ -12,7 +12,7 @@ pub fn guest_override(key: &str, value: OsString, prefix: &Path) -> Option<OsStr
             None
         } else { Some(value) };
     }
-    if !matches!(key, "LD_LIBRARY_PATH" | "LD_PRELOAD" | "TERMINFO_DIRS" | "SSL_CERT_DIR") || value.is_empty() { return Some(value); }
+    if !matches!(key, "LD_LIBRARY_PATH" | "LD_PRELOAD" | "TERMINFO_DIRS" | "SSL_CERT_DIR" | "PATH") || value.is_empty() { return Some(value); }
     let host = prefix.as_os_str().as_bytes();
     let old = b"/data/data/com.termux/files/usr";
     let host_path = |part: &[u8]| [host, &old[..]].iter().any(|base|
@@ -22,7 +22,9 @@ pub fn guest_override(key: &str, value: OsString, prefix: &Path) -> Option<OsStr
         *byte == b':' || (key == "LD_PRELOAD" && byte.is_ascii_whitespace()))
         .filter(|part| { let remove = host_path(part); changed |= remove; !remove }).collect();
     if !changed { return Some(value); }
-    if parts.is_empty() { return None; }
+    if parts.is_empty() {
+        return if key == "PATH" { Some("/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".into()) } else { None };
+    }
     Some(OsString::from_vec(parts.join(&b':')))
 }
 
@@ -120,6 +122,14 @@ pub fn arguments(args: &[OsString], helper: &Path, original: &[(OsString, OsStri
 mod tests {
     use super::*;
     fn a(values: &[&str]) -> Vec<OsString> { values.iter().map(OsString::from).collect() }
+    #[test]
+    fn guest_path_never_falls_back_to_android_tools() {
+        let prefix = Path::new("/data/data/com.zhiyu.termux/files/usr");
+        assert_eq!(guest_override("PATH", "/usr/bin:/data/data/com.zhiyu.termux/files/usr/bin:/bin:/data/data/com.termux/files/usr/bin".into(), prefix), Some("/usr/bin:/bin".into()));
+        assert_eq!(guest_override("PATH", "/data/data/com.zhiyu.termux/files/usr/bin".into(), prefix), Some("/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".into()));
+        assert_eq!(guest_override("PATH", "/opt/custom/bin::/data/data/com.termux-other/bin".into(), prefix), Some("/opt/custom/bin::/data/data/com.termux-other/bin".into()));
+        assert_eq!(guest_override("PATH", "".into(), prefix), Some("".into()));
+    }
     #[test]
     fn retain_host_environment_without_a_container_root() {
         for args in [a(&["-0", "/bin/env"]), a(&["--rootfs=/", "/bin/env"]),

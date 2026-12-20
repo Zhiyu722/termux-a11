@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-real-proot-') as temporary:
         target = rootfs / source.relative_to('/')
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
-    for executable in ['/bin/bash', '/usr/bin/env', '/usr/bin/clear']:
+    for executable in ['/bin/bash', '/usr/bin/env', '/usr/bin/clear', '/usr/bin/nano', '/usr/bin/curl', '/usr/bin/python3', '/usr/bin/ls']:
         copy_file(executable)
         output = subprocess.check_output(['ldd', executable], text=True)
         for token in output.split():
@@ -134,6 +134,41 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-real-proot-') as temporary:
     assert result.returncode in (-15, 143), (result.returncode, result.stderr)
     result = run(['/missing-command'])
     assert result.returncode == 127, (result.returncode, result.stderr)
+    # pd exposes the Android prefix as a bind and used to append its bin to PATH.
+    # A missing Linux command must never silently run a host Android executable.
+    host_only = prefix / 'bin/zhiyu-host-only-editor'
+    host_only.write_text('#!/bin/bash\nprintf "ANDROID_TOOL_EXECUTED\\n"\n')
+    host_only.chmod(0o755)
+    mixed_path = '/usr/bin:/bin:' + str(prefix / 'bin')
+    path_env = dict(guest_env, PATH=mixed_path)
+    result = run(['/bin/bash', '--noprofile', '--norc', '-c',
+        'printf "%s\\n" "$PATH"; zhiyu-host-only-editor'], path_env)
+    assert result.returncode == 127 and result.stdout == '/usr/bin:/bin\n' and 'ANDROID_TOOL_EXECUTED' not in result.stdout, (result.returncode, result.stdout, result.stderr)
+    # Direct executable lookup must use the cleaned PATH before the first exec.
+    result = run(['zhiyu-host-only-editor'], path_env)
+    assert result.returncode == 127, (result.returncode, result.stdout, result.stderr)
+    # A guest-native tool still wins, and an all-host PATH gets Linux defaults.
+    guest_editor = rootfs / 'usr/bin/zhiyu-host-only-editor'
+    guest_editor.write_text('#!/bin/bash\nprintf "LINUX_TOOL_EXECUTED\\n"\n')
+    guest_editor.chmod(0o755)
+    for path in [mixed_path, str(prefix / 'bin')]:
+        result = run(['zhiyu-host-only-editor'], dict(guest_env, PATH=path))
+        assert result.returncode == 0 and result.stdout == 'LINUX_TOOL_EXECUTED\n', (result.returncode, result.stdout, result.stderr)
+    # Custom Linux command directories and exact empty PATH remain user choices.
+    result = run(['/bin/bash', '--noprofile', '--norc', '-c', 'printf "%s" "$PATH"'],
+        dict(guest_env, PATH='/opt/custom/bin::/usr/bin:' + str(prefix / 'bin')))
+    assert result.returncode == 0 and result.stdout == '/opt/custom/bin::/usr/bin', (result.stdout, result.stderr)
+    # Real editor/network/interpreter/coreutils executables must come from Linux,
+    # even with poisoned Android libraries and identically named host commands.
+    for tool in ['nano', 'curl', 'python3', 'ls']:
+        host_tool = prefix / ('bin/' + tool)
+        host_tool.write_text('#!/bin/bash\nprintf "ANDROID_TOOL_EXECUTED\\n"\nexit 99\n')
+        host_tool.chmod(0o755)
+        result = run(['/bin/bash', '--noprofile', '--norc', '-c',
+            'command -v ' + tool + '; ' + tool + ' --version'],
+            dict(path_env, LD_LIBRARY_PATH=str(prefix / 'lib')))
+        assert result.returncode == 0 and result.stdout.startswith('/usr/bin/' + tool + '\n') and 'ANDROID_TOOL_EXECUTED' not in result.stdout, (tool, result.returncode, result.stdout, result.stderr)
+    print('PASS: real PRoot prevents Android command fallback, supports native guest tools and host-only PATH repair')
     runpy.run_path('scripts/proot-network-fixture.py', init_globals=locals().copy())
     # Fakeroot without a separate root runs host executables and must retain
     # their private library path, even though Linux containers must discard it.
@@ -142,6 +177,7 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-real-proot-') as temporary:
             cwd=rootfs, env=dict(guest_env, LD_LIBRARY_PATH=str(prefix / 'lib'), SSL_CERT_FILE=str(prefix / 'etc/tls/cert.pem'), TERMINFO=str(prefix / 'share/terminfo'), TERMINFO_DIRS=str(prefix / 'share/terminfo')),
             text=True, capture_output=True)
         assert result.returncode == 0 and ('LD_LIBRARY_PATH=' + str(prefix / 'lib')) in result.stdout.splitlines(), (result.returncode, result.stdout, result.stderr)
+        assert ('PATH=' + guest_env['PATH']) in result.stdout.splitlines(), result.stdout
         assert ('SSL_CERT_FILE=' + str(prefix / 'etc/tls/cert.pem')) in result.stdout.splitlines(), result.stdout
         for key in ['TERMINFO', 'TERMINFO_DIRS']:
             assert (key + '=' + str(prefix / 'share/terminfo')) in result.stdout.splitlines(), result.stdout

@@ -111,7 +111,7 @@ jobs:
       - name: Install real container regression tool
         run: |
           sudo apt-get update -qq
-          sudo apt-get install --no-install-recommends -y libtalloc-dev ncurses-bin
+          sudo apt-get install --no-install-recommends -y libtalloc-dev ncurses-bin nano curl python3
           make -C proot-ci/src -j2 proot
       - name: Test Rust process core
         run: |

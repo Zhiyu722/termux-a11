@@ -2,7 +2,7 @@
 //! Must be linked with musl/crt-static: a dynamically linked cleaner can fail before main.
 use std::{env, ffi::{OsStr, OsString}, io, os::unix::process::CommandExt, process::Command};
 
-const HOST_OVERRIDES: &[&str] = &["LD_LIBRARY_PATH", "LD_PRELOAD", "PROOT_TMP_DIR", "PROOT_LOADER", "PROOT_LOADER_32", "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE", "OPENSSL_CONF", "TERMINFO", "TERMINFO_DIRS"];
+const HOST_OVERRIDES: &[&str] = &["PATH", "LD_LIBRARY_PATH", "LD_PRELOAD", "PROOT_TMP_DIR", "PROOT_LOADER", "PROOT_LOADER_32", "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE", "OPENSSL_CONF", "TERMINFO", "TERMINFO_DIRS"];
 fn command(args: impl IntoIterator<Item = OsString>) -> io::Result<Command> {
     let mut args = args.into_iter();
     let mut restored = Vec::new();
@@ -70,8 +70,14 @@ mod tests {
         assert!(cmd.get_envs().any(|(k,v)| k == "TERMINFO_DIRS" && v == Some(OsStr::new(""))));
     }
     #[test]
+    fn guest_path_is_set_before_program_lookup() {
+        let cmd = command(args(&["--restore", "PATH", "/usr/bin:/bin", "--", "nano", "--version"])).unwrap();
+        assert_eq!(cmd.get_program(), "nano");
+        assert!(cmd.get_envs().any(|(key, value)| key == "PATH" && value == Some(OsStr::new("/usr/bin:/bin"))));
+    }
+    #[test]
     fn reject_incomplete_launches() {
-        for a in [&[][..], &["--"][..], &["--restore"][..], &["--restore", "PATH", "/wrong"][..], &["unexpected"][..]] {
+        for a in [&[][..], &["--"][..], &["--restore"][..], &["--restore", "UNAPPROVED_VARIABLE", "/wrong"][..], &["unexpected"][..]] {
             assert!(command(args(a)).is_err());
         }
     }

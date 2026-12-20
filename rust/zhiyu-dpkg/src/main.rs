@@ -122,7 +122,7 @@ fn run() -> io::Result<i32> {
             command.arg0(env::args_os().next().unwrap_or_else(|| "proot".into()));
             let args: Vec<OsString> = env::args_os().skip(1).collect();
             let helper = prefix.join("libexec/zhiyu-guest-enter");
-            const HOST_OVERRIDES: [&str; 11] = ["LD_LIBRARY_PATH", "LD_PRELOAD", "PROOT_TMP_DIR", "PROOT_LOADER", "PROOT_LOADER_32", "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE", "OPENSSL_CONF", "TERMINFO", "TERMINFO_DIRS"];
+            const HOST_OVERRIDES: [&str; 12] = ["PATH", "LD_LIBRARY_PATH", "LD_PRELOAD", "PROOT_TMP_DIR", "PROOT_LOADER", "PROOT_LOADER_32", "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE", "OPENSSL_CONF", "TERMINFO", "TERMINFO_DIRS"];
             let separate_root = proot::has_guest_root(&args);
             let original: Vec<_> = HOST_OVERRIDES.iter().filter_map(|key|
                 env::var_os(key).and_then(|value| if separate_root {

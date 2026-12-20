@@ -170,3 +170,20 @@ SSL_CERT_DIR is handled as an OpenSSL colon-separated directory list both when
 migrating old prefixes and when removing Android-only directories at the guest
 boundary. A real HTTPS test verifies trust supplied only through such a migrated
 hashed certificate directory; certificate and hostname verification remain on.
+
+### Linux guest command lookup
+
+The static Rust guest entry restores a filtered PATH before the first guest exec.
+The bound Android prefix (current app and official com.termux) is removed from
+command lookup, so a missing Ubuntu command reports command-not-found instead of
+silently executing a Bionic binary with glibc guest loader settings. A PATH made
+entirely of host prefix entries falls back to standard Linux command directories.
+Custom guest directories and explicit empty entries are preserved. Rootless PRoot
+still retains its host PATH and library environment. Existing interactive shells
+must exit and log in again after updating; user shell startup files that explicitly
+re-add Android commands remain outside this launch-time policy. Install missing
+guest tools using the guest package manager, for example apt install nano.
+
+Regression coverage includes a missing command available only in the bound host,
+direct first-exec lookup, a native guest counterpart, host-only PATH, custom guest
+directories, and real Linux nano/curl/python3/ls with poisoned host libraries.
