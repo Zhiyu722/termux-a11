@@ -2,12 +2,18 @@
 //! Must be linked with musl/crt-static: a dynamically linked cleaner can fail before main.
 use std::{env, ffi::{OsStr, OsString}, io, os::unix::process::CommandExt, process::Command};
 
+mod profile;
+
 const HOST_OVERRIDES: &[&str] = &["PATH", "LD_LIBRARY_PATH", "LD_PRELOAD", "PROOT_TMP_DIR", "PROOT_LOADER", "PROOT_LOADER_32", "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE", "OPENSSL_CONF", "TERMINFO", "TERMINFO_DIRS"];
 fn command(args: impl IntoIterator<Item = OsString>) -> io::Result<Command> {
     let mut args = args.into_iter();
     let mut restored = Vec::new();
+    let mut host_prefix = None;
     loop {
         match args.next().as_deref() {
+            Some(value) if value == OsStr::new("--host-prefix") => {
+                host_prefix = Some(args.next().ok_or_else(invalid)?);
+            }
             Some(value) if value == OsStr::new("--restore") => {
                 let key = args.next().ok_or_else(invalid)?;
                 if !HOST_OVERRIDES.iter().any(|name| key == OsStr::new(name)) { return Err(invalid()); }
@@ -18,6 +24,7 @@ fn command(args: impl IntoIterator<Item = OsString>) -> io::Result<Command> {
         }
     }
     let executable = args.next().ok_or_else(invalid)?;
+    if let Some(prefix) = host_prefix { profile::clean(std::path::Path::new(&prefix))?; }
     let mut command = Command::new(executable);
     command.args(args);
     for key in HOST_OVERRIDES { command.env_remove(key); }

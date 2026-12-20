@@ -180,7 +180,9 @@ silently executing a Bionic binary with glibc guest loader settings. A PATH made
 entirely of host prefix entries falls back to standard Linux command directories.
 Custom guest directories and explicit empty entries are preserved. Rootless PRoot
 still retains its host PATH and library environment. Existing interactive shells
-must exit and log in again after updating; user shell startup files that explicitly
+must exit and log in again after updating; the known proot-distro generated PATH append is removed inside the guest before
+login startup, preserving all other generated exports. Symlink and hardlink targets
+are not edited. User shell startup files that explicitly
 re-add Android commands remain outside this launch-time policy. Install missing
 guest tools using the guest package manager, for example apt install nano.
 

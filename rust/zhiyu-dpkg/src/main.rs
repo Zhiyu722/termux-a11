@@ -131,6 +131,10 @@ fn run() -> io::Result<i32> {
                     .map(|value| (OsString::from(key), value))).collect();
             let guest_args = proot::arguments(&args, &helper, &original);
             if let Some(mut args) = guest_args {
+                if separate_root {
+                    let index = proot::guest_start(&args).unwrap() + 1;
+                    args.splice(index..index, [OsString::from("--host-prefix"), prefix.as_os_str().to_owned()]);
+                }
                 if !proot::resolver_is_bound(&args) {
                     if let (Some(root), Some(source)) = (proot::guest_root(&args), network::resolver_source(&prefix)) {
                         // Reading the image is conservative: permission errors, loops,

@@ -168,6 +168,33 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-real-proot-') as temporary:
             'command -v ' + tool + '; ' + tool + ' --version'],
             dict(path_env, LD_LIBRARY_PATH=str(prefix / 'lib')))
         assert result.returncode == 0 and result.stdout.startswith('/usr/bin/' + tool + '\n') and 'ANDROID_TOOL_EXECUTED' not in result.stdout, (tool, result.returncode, result.stdout, result.stderr)
+    # Reproduce pd's second injection: the login profile appends Android PATH
+    # after the static entry has already cleaned the inherited environment.
+    profile_dir = rootfs / 'etc/profile.d'
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    snippet = profile_dir / 'termux-profile.sh'
+    (rootfs / 'etc/profile').write_text('. /etc/profile.d/termux-profile.sh\n')
+    generated = ('case ":${PATH}:" in\n  *":' + str(prefix / 'bin') + ':"*) ;;\n'
+        + '  *) export PATH="${PATH}:' + str(prefix / 'bin') + '" ;;\nesac\nexport PRESERVED_GUEST_VALUE=yes\n')
+    for _ in range(3):
+        snippet.write_text(generated)
+        result = run(['/bin/bash', '-l', '-c',
+            'printf "%s|%s\\n" "$PATH" "$PRESERVED_GUEST_VALUE"; nano --version'], path_env)
+        assert result.returncode == 0 and result.stdout.startswith('/usr/bin:/bin|yes\n') and 'ANDROID_TOOL_EXECUTED' not in result.stdout, (result.returncode, result.stdout, result.stderr)
+        assert snippet.read_text() == 'export PRESERVED_GUEST_VALUE=yes\n', snippet.read_text()
+    # A symlink/hardlink at the generated filename must never modify its target.
+    snippet.unlink()
+    protected = prefix / 'protected-profile'
+    protected.write_text(generated)
+    snippet.symlink_to(protected)
+    result = run(['/bin/bash', '--noprofile', '--norc', '-c', 'exit 0'], path_env)
+    assert result.returncode == 0 and protected.read_text() == generated, (result.stderr, protected.read_text())
+    snippet.unlink()
+    os.link(protected, snippet)
+    result = run(['/bin/bash', '--noprofile', '--norc', '-c', 'exit 0'], path_env)
+    assert result.returncode == 0 and protected.read_text() == generated, (result.stderr, protected.read_text())
+    snippet.unlink()
+    print('PASS: real PRoot repeated login profiles cannot reintroduce generated Android PATH; linked targets preserved')
     print('PASS: real PRoot prevents Android command fallback, supports native guest tools and host-only PATH repair')
     runpy.run_path('scripts/proot-network-fixture.py', init_globals=locals().copy())
     # Fakeroot without a separate root runs host executables and must retain
