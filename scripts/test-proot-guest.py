@@ -102,6 +102,13 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-real-proot-') as temporary:
     assert result.returncode in (-15, 143), (result.returncode, result.stderr)
     result = run(['/missing-command'])
     assert result.returncode == 127, (result.returncode, result.stderr)
+    # Fakeroot without a separate root runs host executables and must retain
+    # their private library path, even though Linux containers must discard it.
+    for options in [['-0'], ['--rootfs=/', '-0']]:
+        result = subprocess.run([str(prefix / 'bin/proot'), *options, '/usr/bin/env'],
+            cwd=rootfs, env=dict(guest_env, LD_LIBRARY_PATH=str(prefix / 'lib')),
+            text=True, capture_output=True)
+        assert result.returncode == 0 and ('LD_LIBRARY_PATH=' + str(prefix / 'lib')) in result.stdout.splitlines(), (result.returncode, result.stdout, result.stderr)
     # Restoration after another app update must preserve the original native PRoot.
     native = (prefix / 'bin/.zhiyu-proot-native').read_bytes()
     subprocess.run([str(wrapper), '--zhiyu-repair-runtime'], env=guest_env, check=True)
@@ -109,4 +116,4 @@ with tempfile.TemporaryDirectory(prefix='zhiyu-real-proot-') as temporary:
     (prefix / 'libexec/zhiyu-guest-enter').unlink()
     result = run(['/bin/bash'])
     assert result.returncode == 2 and 'static guest entry missing' in result.stderr, result.stderr
-    print('PASS: real PRoot Linux Bash, clean first exec, repeat login, script interpreter, PATH, explicit guest LD, exit status, signal and update')
+    print('PASS: real PRoot Linux Bash, clean first exec, repeat login, script interpreter, PATH, explicit guest LD, exit status, signal, rootless fakeroot and update')

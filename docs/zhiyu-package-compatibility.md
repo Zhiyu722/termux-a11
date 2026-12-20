@@ -77,6 +77,9 @@ entry at `/.zhiyu-proot-enter`. This entry restores the caller's guest
 LD_LIBRARY_PATH, LD_PRELOAD and PRoot loader/temp variables (including unset and
 empty values), then directly execs the original command. It has no ELF dynamic
 interpreter and runs before Bash, env or their shared libraries are loaded.
+Rootless `proot -0` and an explicit `--rootfs=/` preserve the original host
+library settings, because their commands still run in the host filesystem.
+
 Only PRoot's host overrides are added by the wrapper; it does not populate a
 clean distro environment with the app's TMPDIR or TERMUX metadata.
 

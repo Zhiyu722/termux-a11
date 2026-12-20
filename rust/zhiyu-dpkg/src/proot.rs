@@ -42,6 +42,25 @@ pub fn guest_start(args: &[OsString]) -> Option<usize> {
     if args.is_empty() { None } else { Some(i) }
 }
 
+/// A rootless fakeroot invocation still runs Android host executables.
+/// Follow the last root option and skip values of unrelated options.
+pub fn has_guest_root(args: &[OsString]) -> bool {
+    let Some(end) = guest_start(args) else { return false; };
+    let mut root = None;
+    let mut i = 0;
+    while i < end {
+        match args[i].to_str().unwrap_or("") {
+            "-r" | "-R" | "-S" => { root = args.get(i + 1).map(|s| s.as_os_str()); i += 2; }
+            "-b" | "-m" | "-q" | "-w" | "-v" | "-k" | "-i" => i += 2,
+            arg => {
+                if let Some(value) = arg.strip_prefix("--rootfs=") { root = Some(std::ffi::OsStr::new(value)); }
+                i += 1;
+            }
+        }
+    }
+    root.is_some_and(|path| Path::new(path) != Path::new("/"))
+}
+
 pub fn arguments(args: &[OsString], helper: &Path, original: &[(OsString, OsString)]) -> Option<Vec<OsString>> {
     let start = guest_start(args)?;
     let mut out = args[..start].to_vec();
@@ -62,6 +81,18 @@ pub fn arguments(args: &[OsString], helper: &Path, original: &[(OsString, OsStri
 mod tests {
     use super::*;
     fn a(values: &[&str]) -> Vec<OsString> { values.iter().map(OsString::from).collect() }
+    #[test]
+    fn retain_host_environment_without_a_container_root() {
+        for args in [a(&["-0", "/bin/env"]), a(&["--rootfs=/", "/bin/env"]),
+            a(&["-r", "/guest", "-r", "/", "/bin/env"]),
+            a(&["-b", "--rootfs=/guest", "/bin/env"])] {
+            assert!(!has_guest_root(&args), "{args:?}");
+        }
+        for args in [a(&["--rootfs=.", "/bin/bash"]), a(&["-r", "/guest", "/bin/bash"]),
+            a(&["-R", "/guest", "/bin/bash"]), a(&["-S", "/guest", "/bin/bash"])] {
+            assert!(has_guest_root(&args), "{args:?}");
+        }
+    }
     #[test]
     fn remove_host_libraries_in_direct_launches_but_keep_guest_values() {
         let prefix = Path::new("/data/data/com.zhiyu.termux/files/usr");

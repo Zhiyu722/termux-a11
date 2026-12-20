@@ -89,8 +89,11 @@ fn run() -> io::Result<i32> {
             let args: Vec<OsString> = env::args_os().skip(1).collect();
             let helper = prefix.join("libexec/zhiyu-guest-enter");
             const HOST_OVERRIDES: [&str; 5] = ["LD_LIBRARY_PATH", "LD_PRELOAD", "PROOT_TMP_DIR", "PROOT_LOADER", "PROOT_LOADER_32"];
+            let separate_root = proot::has_guest_root(&args);
             let original: Vec<_> = HOST_OVERRIDES.iter().filter_map(|key|
-                env::var_os(key).and_then(|value| proot::guest_override(key, value, &prefix))
+                env::var_os(key).and_then(|value| if separate_root {
+                    proot::guest_override(key, value, &prefix)
+                } else { Some(value) })
                     .map(|value| (OsString::from(key), value))).collect();
             let guest_args = proot::arguments(&args, &helper, &original);
             if let Some(args) = guest_args {
