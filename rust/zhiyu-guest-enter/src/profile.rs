@@ -10,8 +10,8 @@ pub fn clean(prefix: &Path) -> io::Result<()> {
     }
     for name in ["termux-profile.sh", "termux-prefix.sh"] {
         let path = Path::new("/etc/profile.d").join(name);
-        // Linux O_NOFOLLOW; never follow a guest link to a bound host file.
-        let mut file = match OpenOptions::new().read(true).custom_flags(0x20000).open(&path) {
+        // Linux O_NOFOLLOW | O_NONBLOCK: reject links and never block on a FIFO.
+        let mut file = match OpenOptions::new().read(true).custom_flags(0x20800).open(&path) {
             Ok(file) => file,
             Err(error) if matches!(error.raw_os_error(), Some(2 | 40)) => continue,
             Err(error) => return Err(error),
@@ -22,7 +22,7 @@ pub fn clean(prefix: &Path) -> io::Result<()> {
         Read::by_ref(&mut file).take(65537).read_to_end(&mut content)?;
         if content.len() > 65536 { continue; }
         let Some(cleaned) = without_append(&content, prefix) else { continue; };
-        let mut file = OpenOptions::new().write(true).custom_flags(0x20000).open(&path)?;
+        let mut file = OpenOptions::new().write(true).custom_flags(0x20800).open(&path)?;
         let current = file.metadata()?;
         if current.dev() != meta.dev() || current.ino() != meta.ino() || current.nlink() != 1 {
             return Err(io::Error::new(io::ErrorKind::Other, "generated guest profile changed during cleanup"));
