@@ -3,24 +3,28 @@ use std::{ffi::OsString, os::unix::ffi::{OsStrExt, OsStringExt}, path::Path};
 
 pub const GUEST_ENTRY: &str = "/.zhiyu-proot-enter";
 
+fn host_path(value: &std::ffi::OsStr, prefix: &Path) -> bool {
+    let path = Path::new(value);
+    if path.starts_with(prefix) || path.starts_with("/data/data/com.termux/files/usr")
+        || path.starts_with("/data/user/0/com.termux/files/usr") { return true; }
+    let Some(package) = prefix.parent().and_then(Path::parent).and_then(Path::file_name) else { return false; };
+    [Path::new("/data/data"), Path::new("/data/user/0")].iter()
+        .any(|base| path.starts_with(base.join(package).join("files/usr")))
+}
+
 /// Discard host library, trust and terminal database paths, retaining guest
 /// overrides and exact empty values. Applies to direct PRoot calls as well as pd.
 pub fn guest_override(key: &str, value: OsString, prefix: &Path) -> Option<OsString> {
     if matches!(key, "SSL_CERT_FILE" | "CURL_CA_BUNDLE" | "OPENSSL_CONF" | "TERMINFO") {
-        let path = Path::new(&value);
-        return if path.starts_with(prefix) || path.starts_with("/data/data/com.termux/files/usr") {
+        return if host_path(&value, prefix) {
             None
         } else { Some(value) };
     }
     if !matches!(key, "LD_LIBRARY_PATH" | "LD_PRELOAD" | "TERMINFO_DIRS" | "SSL_CERT_DIR" | "PATH") || value.is_empty() { return Some(value); }
-    let host = prefix.as_os_str().as_bytes();
-    let old = b"/data/data/com.termux/files/usr";
-    let host_path = |part: &[u8]| [host, &old[..]].iter().any(|base|
-        part == *base || (part.starts_with(base) && part.get(base.len()) == Some(&b'/')));
     let mut changed = false;
     let parts: Vec<_> = value.as_os_str().as_bytes().split(|byte|
         *byte == b':' || (key == "LD_PRELOAD" && byte.is_ascii_whitespace()))
-        .filter(|part| { let remove = host_path(part); changed |= remove; !remove }).collect();
+        .filter(|part| { let remove = host_path(std::ffi::OsStr::from_bytes(part), prefix); changed |= remove; !remove }).collect();
     if !changed { return Some(value); }
     if parts.is_empty() {
         return if key == "PATH" { Some("/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".into()) } else { None };
@@ -129,6 +133,8 @@ mod tests {
         assert_eq!(guest_override("PATH", "/data/data/com.zhiyu.termux/files/usr/bin".into(), prefix), Some("/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".into()));
         assert_eq!(guest_override("PATH", "/opt/custom/bin::/data/data/com.termux-other/bin".into(), prefix), Some("/opt/custom/bin::/data/data/com.termux-other/bin".into()));
         assert_eq!(guest_override("PATH", "".into(), prefix), Some("".into()));
+        assert_eq!(guest_override("PATH", "/data/user/0/com.zhiyu.termux/files/usr/bin:/usr/bin:/data/user/0/com.termux/files/usr/bin".into(), prefix), Some("/usr/bin".into()));
+        assert!(guest_override("LD_LIBRARY_PATH", "/data/user/0/com.zhiyu.termux/files/usr/lib".into(), prefix).is_none());
     }
     #[test]
     fn retain_host_environment_without_a_container_root() {
